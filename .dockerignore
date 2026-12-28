@@ -1,0 +1,14 @@
+**
+!pyproject.toml
+!uv.lock
+!packages/service-kit/pyproject.toml
+!packages/service-kit/src/**
+!services/identity/pyproject.toml
+!services/identity/src/**
+!services/identity/migrations/**
+!services/identity/alembic.ini
+!services/loyalty/pyproject.toml
+!services/loyalty/src/**
+!services/loyalty/migrations/**
+!services/loyalty/alembic.ini
+**/__pycache__
