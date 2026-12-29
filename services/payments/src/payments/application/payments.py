@@ -29,6 +29,17 @@ async def _ask_review(repo: Repository, payment: Payment, version: int) -> None:
     await repo.emit("payment.needs_review", payment.id, version, data)
 
 
+async def _already_approved(repo: Repository, payment: Payment, alias: UUID | None) -> bool:
+    found = await repo.approved_by_hand(
+        payment.branch_id, payment.amount_cents, payment.occurred_at
+    )
+    if found is None or alias not in (None, found[1]):
+        return False
+    await repo.settle(payment.id, "DUPLICATE", None, None)
+    await repo.mark_repeat(payment.id, found[0])
+    return True
+
+
 async def _match(repo: Repository, payment: Payment, reference: UUID | None) -> Payment:
     await repo.lock(f"match:{payment.branch_id}:{payment.amount_cents}")
     candidates = await repo.candidates(
@@ -40,6 +51,8 @@ async def _match(repo: Repository, payment: Payment, reference: UUID | None) -> 
         else None
     )
     decision = decide(candidates, reference, alias, await repo.stamp_without_scan())
+    if not candidates and await _already_approved(repo, payment, alias):
+        return replace(payment, status="DUPLICATE")
     intent = await repo.intent(decision.intent_id) if decision.intent_id else None
     booking_id = intent.booking_id if intent else None
     version = await repo.settle(payment.id, decision.status, decision.customer_id, booking_id)
@@ -94,6 +107,9 @@ async def receive(
     ):
         return "DUPLICATE"
     if not source.is_primary:
+        await repo.lock(f"match:{payment.branch_id}:{payment.amount_cents}")
+        if await _already_approved(repo, payment, None):
+            return "DUPLICATE"
         version = await repo.settle(payment.id, "REVIEW", None, None)
         await _ask_review(repo, payment, version)
         return "REVIEW"
@@ -107,6 +123,7 @@ async def create_intent(
     amount_cents: int,
     booking_id: UUID | None = None,
     expires_at: datetime | None = None,
+    cash: bool = False,
 ) -> Intent:
     now = datetime.now(UTC)
     intent = Intent(
@@ -117,8 +134,13 @@ async def create_intent(
         "OPEN",
         expires_at or now + INTENT_TTL,
         booking_id,
+        cash,
     )
-    await repo.lock(f"match:{branch_id}:{amount_cents}")
+    if cash:
+        await repo.lock(f"requests:{branch_id}:{customer_id}")
+        await repo.cancel_cash(branch_id, customer_id)
+    else:
+        await repo.lock(f"match:{branch_id}:{amount_cents}")
     await repo.add_intent(intent, now)
     return intent
 
@@ -169,6 +191,61 @@ async def confirm(
     await repo.audit(actor_id, "payment.confirm", payment_id)
     await _publish_match(repo, result)
     return result
+
+
+async def _pending(repo: Repository, branch_id: UUID | None, intent_id: UUID) -> Intent:
+    seen = await repo.intent(intent_id)
+    if seen is None or seen.branch_id != branch_id or seen.booking_id:
+        raise NotFound
+    await repo.lock(f"requests:{seen.branch_id}:{seen.customer_id}")
+    if not seen.cash:
+        await repo.lock(f"match:{seen.branch_id}:{seen.amount_cents}")
+    intent = await repo.lock_intent(intent_id)
+    if intent is None or intent.status != "OPEN" or intent.expires_at <= datetime.now(UTC):
+        raise InvalidState
+    return intent
+
+
+async def approve_request(
+    repo: Repository,
+    actor_id: UUID,
+    actor_customer_id: UUID | None,
+    branch_id: UUID | None,
+    intent_id: UUID,
+) -> Payment:
+    intent = await _pending(repo, branch_id, intent_id)
+    if actor_customer_id == intent.customer_id:
+        raise SelfAssignment
+    if not intent.cash and await repo.has_arrived(intent.id):
+        raise InvalidState
+    wallet = "cash" if intent.cash else "hand"
+    payment = Payment(
+        uuid7(),
+        intent.branch_id,
+        wallet,
+        intent.amount_cents,
+        "MATCHED",
+        intent.customer_id,
+        None,
+        None,
+        datetime.now(UTC),
+        1,
+    )
+    if not await repo.add_payment(payment, wallet, str(intent.id), None):
+        raise InvalidState
+    await repo.close_intent(intent.id)
+    await repo.cancel_requests(intent.branch_id, intent.customer_id)
+    await repo.audit(actor_id, "request.approve", payment.id)
+    await _publish_match(repo, payment)
+    return payment
+
+
+async def reject_request(
+    repo: Repository, actor_id: UUID, branch_id: UUID | None, intent_id: UUID
+) -> None:
+    intent = await _pending(repo, branch_id, intent_id)
+    await repo.close_intent(intent.id, "CANCELLED")
+    await repo.audit(actor_id, "request.reject", intent.id)
 
 
 async def refund(repo: Repository, actor_id: UUID, payment_id: UUID) -> Payment:

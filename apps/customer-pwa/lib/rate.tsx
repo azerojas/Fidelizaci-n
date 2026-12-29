@@ -1,5 +1,5 @@
 "use client";
-import { Icon, Notice, useLoad } from "@fidelizacion/ui";
+import { directReviewUrl, Icon, Notice, useLoad } from "@fidelizacion/ui";
 import { api, branchesOf } from "./api";
 
 interface Review {
@@ -22,13 +22,13 @@ export function Rate({ tenant, business }: { tenant: string; business: string })
   if (!data?.length) return null;
   return (
     <Notice icon="star" title={`¿Qué tal ${business}?`}>
-      <p>Cuéntalo con tus estrellas en Google Maps. Buena o mala, tu opinión sirve.</p>
+      <p>Deja tus estrellas y tu opinión. Buena o mala, nos sirve.</p>
       <div className="row">
         {data.map((item) => (
           <a
             key={item.branch_id}
             className="button plain"
-            href={item.url}
+            href={directReviewUrl(item.url) ?? item.url}
             target="_blank"
             rel="noopener noreferrer"
           >

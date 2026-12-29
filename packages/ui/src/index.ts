@@ -12,6 +12,7 @@ export * from "./pickers";
 export * from "./preferences";
 export * from "./pressure";
 export * from "./progress";
+export * from "./reviews";
 export * from "./stamp-card";
 export * from "./theme-button";
 export * from "./tokens";

@@ -15,8 +15,8 @@ ROUTES: dict[str, dict[str, list[str]]] = {
         ],
         "loyalty": [
             "GET /me/cards",
+            "POST /me/cards",
             "GET /public/logos/{}",
-            "POST /me/card-token",
             "POST /me/redemption-tokens",
             "GET /me/network",
             "POST /me/network-tokens",
@@ -81,7 +81,6 @@ ROUTES: dict[str, dict[str, list[str]]] = {
             "PUT /card-logo",
             "DELETE /card-logo",
             "GET /public/logos/{}",
-            "POST /stamps/manual",
             "POST /redemptions",
             "GET /debts",
             "POST /debts/{}/resolve",
@@ -101,6 +100,9 @@ ROUTES: dict[str, dict[str, list[str]]] = {
             "GET /payments",
             "GET /payers",
             "POST /payments/{}/confirm",
+            "GET /payment-requests",
+            "POST /payment-requests/{}/approve",
+            "POST /payment-requests/{}/reject",
             "POST /payments/{}/refund",
         ],
         "booking": [

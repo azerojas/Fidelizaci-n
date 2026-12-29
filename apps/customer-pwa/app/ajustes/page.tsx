@@ -78,7 +78,7 @@ function Erase({ onDone }: { onDone: () => void }) {
       <CodeField value={code} onChange={setCode} />
       <Alert>{error}</Alert>
       <Button type="submit" tone="danger" busy={busy}>
-        Borrar mi cuenta
+        Borrar mis datos
       </Button>
     </Form>
   );
@@ -129,7 +129,7 @@ const SHARED: Record<Shared, string> = {
     "Quedó activado, pero tu navegador tiene bloqueada la ubicación. Permítela en los ajustes del sitio.",
 };
 
-function Account() {
+function Settings() {
   const { tell } = useFeedback();
   const { leave, refresh } = useSession();
   const { data, error, reload } = useLoad(() => api.get<Profile>("/me"));
@@ -166,7 +166,7 @@ function Account() {
   if (!data) return error ? <Alert>{error}</Alert> : <Loading />;
   return (
     <>
-      <Cover icon="person" title="Cuenta" note={`Tu celular: ${data.phone}`} />
+      <Cover icon="shield" title="Privacidad y ajustes" note={`Tu celular: ${data.phone}`} />
       <Alert>{problem}</Alert>
       <div className="columns">
         {data.businesses.length > 0 && (
@@ -208,13 +208,13 @@ function Account() {
               Cerrar sesión
             </Button>
             <Button tone="danger" onClick={() => setErasing(true)}>
-              Borrar mi cuenta
+              Borrar mis datos
             </Button>
           </section>
         </div>
       </div>
       {erasing && (
-        <Sheet icon="trash" title="Borrar mi cuenta" onClose={() => setErasing(false)}>
+        <Sheet icon="trash" title="Borrar mis datos" onClose={() => setErasing(false)}>
           <Erase onDone={() => void refresh()} />
         </Sheet>
       )}
@@ -225,7 +225,7 @@ function Account() {
 export default function Page() {
   return (
     <Private>
-      <Account />
+      <Settings />
     </Private>
   );
 }

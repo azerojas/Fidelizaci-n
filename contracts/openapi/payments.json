@@ -166,7 +166,7 @@
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/IntentInput"
+                "$ref": "#/components/schemas/NewIntentInput"
               }
             }
           }
@@ -381,6 +381,101 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/payment-requests": {
+      "get": {
+        "summary": "List Requests",
+        "operationId": "list_requests_v1_payment_requests_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/RequestOutput"
+                  },
+                  "type": "array",
+                  "title": "Response List Requests V1 Payment Requests Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/payment-requests/{intent_id}/approve": {
+      "post": {
+        "summary": "Approve Payment Request",
+        "operationId": "approve_payment_request_v1_payment_requests__intent_id__approve_post",
+        "parameters": [
+          {
+            "name": "intent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Intent Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaymentOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/payment-requests/{intent_id}/reject": {
+      "post": {
+        "summary": "Reject Payment Request",
+        "operationId": "reject_payment_request_v1_payment_requests__intent_id__reject_post",
+        "parameters": [
+          {
+            "name": "intent_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Intent Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -691,6 +786,10 @@
               }
             ],
             "title": "Booking Id"
+          },
+          "cash": {
+            "type": "boolean",
+            "title": "Cash"
           }
         },
         "type": "object",
@@ -699,9 +798,38 @@
           "amount_cents",
           "status",
           "expires_at",
-          "booking_id"
+          "booking_id",
+          "cash"
         ],
         "title": "IntentOutput"
+      },
+      "NewIntentInput": {
+        "properties": {
+          "branch_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 20,
+            "title": "Branch Token"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Cents"
+          },
+          "cash": {
+            "type": "boolean",
+            "title": "Cash",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "branch_token",
+          "amount_cents"
+        ],
+        "title": "NewIntentInput"
       },
       "PairInput": {
         "properties": {
@@ -834,6 +962,42 @@
           "results"
         ],
         "title": "Received"
+      },
+      "RequestOutput": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "customer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Customer Id"
+          },
+          "amount_cents": {
+            "type": "integer",
+            "title": "Amount Cents"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time",
+            "title": "Expires At"
+          },
+          "cash": {
+            "type": "boolean",
+            "title": "Cash"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "customer_id",
+          "amount_cents",
+          "expires_at",
+          "cash"
+        ],
+        "title": "RequestOutput"
       },
       "SettingsInput": {
         "properties": {

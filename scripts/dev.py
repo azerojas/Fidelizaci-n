@@ -88,6 +88,11 @@ def panel_url() -> str:
     return f"http://localhost:{read_env(ROOT / '.env').get('PANEL_PORT', '3001')}"
 
 
+def local_origins() -> list[str]:
+    urls = ["http://localhost:3000", panel_url()]
+    return urls + [url.replace("localhost", "127.0.0.1") for url in urls]
+
+
 def complete(name: str, values: dict[str, str]) -> None:
     path = ROOT / name
     current = read_env(path)
@@ -211,7 +216,7 @@ def init() -> None:
         {
             "GATEWAY_ENVIRONMENT": "local",
             "GATEWAY_ACCESS_TOKEN_PUBLIC_KEY": public,
-            "GATEWAY_ALLOWED_ORIGINS": '["http://localhost:3000","http://localhost:3001"]',
+            "GATEWAY_ALLOWED_ORIGINS": json.dumps(local_origins()),
             "GATEWAY_USE_IAM": "false",
         },
     )
@@ -420,7 +425,7 @@ def tunnel_url(service: str) -> str:
 
 
 def set_origins(customer: str, extra: list[str]) -> None:
-    origins = ["http://localhost:3000", panel_url(), *extra]
+    origins = [*local_origins(), *extra]
     update(".env.gateway", {"GATEWAY_ALLOWED_ORIGINS": json.dumps(origins)})
     update(".env.web", {"CUSTOMER_URL": customer})
 

@@ -51,7 +51,7 @@ Son tres contenedores: `db`, `backend` (todos los servicios, sus publicadores, l
 
 `uv run python scripts/dev.py telefono` abre dos direcciones HTTPS temporales, una para el cliente y otra para el negocio, y activa los códigos. Cambian cada vez y dejan de funcionar al apagar el equipo. Ciérralas con `uv run python scripts/dev.py telefono --apagar`. Las redes de empresa suelen bloquear el túnel; usa la de tu casa o los datos del celular. Para recibir los códigos por WhatsApp y correo, sigue `docs/runbooks/mensajes.md`.
 
-Si el puerto 3001 está ocupado, pon `PANEL_PORT=3002` en `.env`.
+Si el puerto 3001 está ocupado, pon `PANEL_PORT=3002` en `.env`, cambia también cada 3001 en `GATEWAY_ALLOWED_ORIGINS` de `.env.gateway` y ejecuta `docker compose up -d`.
 
 ### Simular pagos, clientes cerca y datos de muestra
 

@@ -19,7 +19,7 @@ El formato de prueba no es el del proveedor: no hay documentación pública que 
 
 ## Celular sin señal
 
-La alerta sale si un celular lleva más de 3 horas sin comunicarse. Revisa que tenga internet, que la app conserve el permiso de avisos y que la batería no la restrinja. Mientras tanto, la caja sella a mano.
+La alerta sale si un celular lleva más de 3 horas sin comunicarse. Revisa que tenga internet, que la app conserve el permiso de avisos y que la batería no la restrinja. Mientras tanto, la caja aprueba los avisos de los clientes en «Pagos por aprobar».
 
 ## Muchos pagos sin emparejar
 

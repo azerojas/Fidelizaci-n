@@ -104,7 +104,7 @@ export function Login({
               <p>
                 {business
                   ? "Escribe tu celular y empieza a juntar sellos. No instalas nada."
-                  : "Entra con tu celular. No instalas nada ni recuerdas contraseñas."}
+                  : "Escribe tu celular y mira tus tarjetas. No creas una cuenta ni una contraseña."}
               </p>
               <Field
                 label="Celular"

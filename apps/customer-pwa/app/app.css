@@ -4,12 +4,23 @@
   align-content: start;
   width: min(30rem, 100%);
   margin-inline: auto;
-  padding: 1.25rem 1.125rem calc(6.5rem + env(safe-area-inset-bottom));
+  padding: 1.25rem 1.125rem calc(var(--space-6) + env(safe-area-inset-bottom));
 }
 
 .page > .cover {
   margin: -1.25rem -1.125rem 0;
   padding: 1.25rem 1.125rem;
+}
+
+.page > footer {
+  padding-top: var(--space-4);
+  text-align: center;
+}
+
+.page > footer a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2.75rem;
 }
 
 .welcome {
@@ -49,48 +60,9 @@
   width: 3.5rem;
 }
 
-.tabs {
-  position: fixed;
-  inset: auto 0 0;
-  z-index: 2;
-  background: var(--paper);
-  border-top: 1px solid var(--divider);
-  padding-bottom: env(safe-area-inset-bottom);
-}
-
-.tabs ul {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  width: min(30rem, 100%);
+.single {
+  width: min(28rem, 100%);
   margin-inline: auto;
-}
-
-.tabs a {
-  display: grid;
-  justify-items: center;
-  gap: 0.125rem;
-  min-height: 3.75rem;
-  padding: 0.55rem 0.125rem 0.4rem;
-  font-size: 0.875rem;
-  font-weight: 400;
-  line-height: 1.3;
-  text-decoration: none;
-  color: var(--muted);
-}
-
-.tabs a[aria-current] {
-  color: var(--link);
-  font-weight: 650;
-  box-shadow: inset 0 2px var(--link);
-}
-
-.tabs a:focus-visible {
-  outline-offset: -3px;
-}
-
-.wordmark,
-.tabs > .button {
-  display: none;
 }
 
 .columns {
@@ -101,11 +73,6 @@
 
 .groups .button {
   justify-self: start;
-}
-
-.prizes li {
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: var(--space-4);
 }
 
 .permits {
@@ -176,14 +143,8 @@
 }
 
 @media (min-width: 64rem) {
-  .app {
-    display: grid;
-    grid-template-columns: 16rem minmax(0, 1fr);
-    min-height: 100dvh;
-  }
-
   .app .page {
-    --edge: clamp(2rem, 4vw, 4rem);
+    --edge: max(2rem, (100vw - 68rem) / 2);
     grid-template-columns: minmax(0, 1fr);
     width: 100%;
     margin: 0;
@@ -201,70 +162,16 @@
   }
 
   .app .page > form,
-  .app .page > .stack {
+  .app .page > .stack:not(.single) {
     width: min(32rem, 100%);
+  }
+
+  .app .page > .single {
+    width: min(28rem, 100%);
   }
 
   .app h1 {
     font-size: 2.25rem;
-  }
-
-  .tabs {
-    background: var(--rail);
-    color: var(--on-rail);
-    position: sticky;
-    inset: 0 auto auto;
-    height: 100dvh;
-    display: grid;
-    align-content: start;
-    gap: var(--space-5);
-    padding: var(--space-6) var(--space-3);
-    border: 0;
-  }
-
-  .wordmark {
-    display: block;
-    padding-inline: 0.75rem;
-    font-family: var(--font-title);
-    font-size: 1.25rem;
-    font-weight: 600;
-    line-height: 1.15;
-  }
-
-  .tabs > .button {
-    display: inline-flex;
-    justify-self: start;
-    color: var(--on-rail-soft);
-    font-size: 0.9375rem;
-  }
-
-  .tabs ul {
-    width: 100%;
-    grid-template-columns: 1fr;
-    gap: 0.125rem;
-  }
-
-  .tabs a {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-    min-height: 2.5rem;
-    padding: 0.4rem 0.75rem;
-    border-radius: var(--radius-control);
-    font-size: 0.9375rem;
-    font-weight: 500;
-    color: var(--on-rail);
-  }
-
-  .tabs a:hover,
-  .tabs > .button:hover {
-    background: rgb(255 255 255 / 0.08);
-  }
-
-  .tabs a[aria-current] {
-    background: var(--rail-on);
-    color: var(--on-rail);
-    box-shadow: none;
   }
 
   .columns {

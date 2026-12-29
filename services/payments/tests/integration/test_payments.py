@@ -334,3 +334,162 @@ async def test_culqi_payment_with_unknown_reference_is_not_lost(shop: Any) -> No
     assert first.json() == {"results": ["UNMATCHED"]}
     ORDERS[str(order["id"])]["amount"] = 0
     assert (await shop.client.post(url, json=event, headers=headers)).status_code == 422
+
+
+async def cash(shop: Any, customer: UUID, cents: int = 2500) -> Any:
+    body = {"branch_token": shop.branch_token, "amount_cents": cents, "cash": True}
+    return await shop.ok("POST", "/me/payment-intents", customer, body)
+
+
+async def test_cash_is_stamped_once_after_the_cashier_approves(
+    shop: Any, admin_db: asyncpg.Connection
+) -> None:
+    customer = uuid7()
+    request = await cash(shop, customer)
+    pending = await shop.ok("GET", "/payment-requests", "cashier")
+    assert [(item["id"], item["customer_id"]) for item in pending] == [
+        (request["id"], str(customer))
+    ]
+    assert await matched(admin_db, shop) == 0
+    path = f"/payment-requests/{request['id']}/approve"
+    answers = await asyncio.gather(*(shop.call("POST", path, "cashier") for _ in range(10)))
+    assert sorted(item.status_code for item in answers) == [200, *[409] * 9]
+    assert await matched(admin_db, shop) == 1
+    assert await shop.ok("GET", "/payment-requests", "cashier") == []
+    current = await shop.ok("GET", f"/me/payment-intents/{request['id']}", customer)
+    assert (current["status"], current["cash"]) == ("MATCHED", True)
+    paid = await shop.ok("GET", "/payments?status=MATCHED", "admin")
+    assert [(item["wallet"], item["amount_cents"]) for item in paid] == [("cash", 2500)]
+    refunded = await shop.ok("POST", f"/payments/{paid[0]['id']}/refund")
+    assert refunded["status"] == "REFUNDED"
+
+
+async def test_rejected_or_expired_cash_gives_nothing(
+    shop: Any, admin_db: asyncpg.Connection
+) -> None:
+    customer = uuid7()
+    request = await cash(shop, customer)
+    path = f"/payment-requests/{request['id']}"
+    assert (await shop.call("POST", f"{path}/reject", "cashier")).status_code == 204
+    assert (await shop.call("POST", f"{path}/approve", "cashier")).status_code == 409
+    current = await shop.ok("GET", f"/me/payment-intents/{request['id']}", customer)
+    assert current["status"] == "CANCELLED"
+    late = await cash(shop, customer)
+    await admin_db.execute(
+        "UPDATE payment_intent SET expires_at = now() - interval '1 second' WHERE id = $1",
+        UUID(late["id"]),
+    )
+    assert await shop.ok("GET", "/payment-requests", "cashier") == []
+    expired = await shop.call("POST", f"/payment-requests/{late['id']}/approve", "cashier")
+    assert expired.status_code == 409
+    assert await matched(admin_db, shop) == 0
+
+
+async def test_only_the_last_cash_request_of_a_customer_counts(shop: Any) -> None:
+    customer = uuid7()
+    first = await cash(shop, customer, 1000)
+    second = await cash(shop, customer, 1500)
+    pending = await shop.ok("GET", "/payment-requests", "cashier")
+    assert [item["id"] for item in pending] == [second["id"]]
+    stale = await shop.call("POST", f"/payment-requests/{first['id']}/approve", "cashier")
+    assert stale.status_code == 409
+
+
+async def test_cash_and_wallet_payments_are_not_mixed_up(shop: Any) -> None:
+    key = (await source(shop))["key"]
+    request = await cash(shop, uuid7())
+    assert (await notify(shop, key)).json() == {"results": ["UNMATCHED"]}
+    pending = await shop.ok("GET", "/payments?status=UNMATCHED", "cashier")
+    assert pending[0]["candidates"] == []
+    assert [item["id"] for item in await shop.ok("GET", "/payment-requests", "cashier")] == [
+        request["id"]
+    ]
+
+
+async def test_cash_limits(shop: Any, other: Any) -> None:
+    customer = uuid7()
+    request = await cash(shop, customer)
+    path = f"/payment-requests/{request['id']}"
+    own = await shop.call("POST", f"{path}/approve", "cashier", linked_customer_id=customer)
+    assert own.json()["title"] == "self_assignment"
+    for action in ("approve", "reject"):
+        url = f"{path}/{action}"
+        assert (await shop.call("POST", url, "cashier", branch_id=uuid7())).status_code == 404
+        assert (await other.call("POST", url, "cashier")).status_code == 404
+        assert (await shop.call("POST", url, "admin")).status_code == 403
+        assert (await shop.call("POST", url, customer)).status_code == 403
+    assert await other.ok("GET", "/payment-requests", "cashier") == []
+
+
+async def requests(shop: Any) -> list[str]:
+    return [item["id"] for item in await shop.ok("GET", "/payment-requests", "cashier")]
+
+
+async def approve(shop: Any, request: Any) -> int:
+    path = f"/payment-requests/{request['id']}/approve"
+    return int((await shop.call("POST", path, "cashier")).status_code)
+
+
+async def test_wallet_payment_without_a_reader_is_approved_by_hand(
+    shop: Any, admin_db: asyncpg.Connection
+) -> None:
+    customer = uuid7()
+    old = await intent(shop, customer, 1000)
+    request = await intent(shop, customer)
+    assert await requests(shop) == [request["id"]]
+    path = f"/payment-requests/{request['id']}/approve"
+    answers = await asyncio.gather(*(shop.call("POST", path, "cashier") for _ in range(10)))
+    assert sorted(item.status_code for item in answers) == [200, *[409] * 9]
+    assert await approve(shop, old) == 409
+    assert await matched(admin_db, shop) == 1
+    paid = await shop.ok("GET", "/payments?status=MATCHED", "admin")
+    assert [(item["wallet"], item["amount_cents"]) for item in paid] == [("hand", 2500)]
+
+
+async def test_late_notice_of_a_hand_approved_payment_gives_no_second_stamp(
+    shop: Any, admin_db: asyncpg.Connection
+) -> None:
+    key = (await source(shop))["key"]
+    customer = uuid7()
+    assert await approve(shop, await intent(shop, customer)) == 200
+    assert (await notify(shop, key)).json() == {"results": ["DUPLICATE"]}
+    body = {"branch_token": shop.branch_token, "amount_cents": 2500}
+    assert await shop.ok("POST", "/me/payment-claims", customer, body) == {"found": False}
+    assert await matched(admin_db, shop) == 1
+    assert (await notify(shop, key)).json() == {"results": ["UNMATCHED"]}
+
+
+async def test_hand_approval_does_not_hide_the_payment_of_another_customer(shop: Any) -> None:
+    key = (await source(shop))["key"]
+    assert await approve(shop, await intent(shop, uuid7())) == 200
+    other_customer = uuid7()
+    await intent(shop, other_customer)
+    assert (await notify(shop, key)).json() == {"results": ["REVIEW"]}
+    review = await shop.ok("GET", "/payments", "cashier")
+    assert review[0]["candidates"] == [str(other_customer)]
+
+
+async def test_payment_that_already_arrived_is_not_approved_twice(
+    shop: Any, admin_db: asyncpg.Connection
+) -> None:
+    key = (await source(shop))["key"]
+    customer = uuid7()
+    request = await intent(shop, customer)
+    assert (await notify(shop, key)).json() == {"results": ["REVIEW"]}
+    assert await requests(shop) == []
+    assert await approve(shop, request) == 409
+    assert (await confirm(shop, customer)).status_code == 200
+    assert await matched(admin_db, shop) == 1
+
+
+async def test_with_a_reader_the_till_waits_one_minute(
+    shop: Any, admin_db: asyncpg.Connection
+) -> None:
+    await source(shop)
+    request = await intent(shop, uuid7())
+    assert await requests(shop) == []
+    await admin_db.execute(
+        "UPDATE payment_intent SET created_at = now() - interval '2 minutes' WHERE id = $1",
+        UUID(request["id"]),
+    )
+    assert await requests(shop) == [request["id"]]

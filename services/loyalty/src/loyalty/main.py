@@ -27,6 +27,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         internal=core.internal,
         internal_account=core.internal_account,
         limiter=core.limiter,
+        read_branch=core.read_branch,
     )
     routers = [router, network_router, internal] if config.network_enabled else [router, internal]
     engines = (*core.engines, network_engine)

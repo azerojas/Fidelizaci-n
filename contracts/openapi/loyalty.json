@@ -506,6 +506,35 @@
             }
           }
         }
+      },
+      "post": {
+        "summary": "Post My Card",
+        "operationId": "post_my_card_v1_me_cards_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenCardInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/v1/me/card-token": {
@@ -1592,6 +1621,22 @@
           "points"
         ],
         "title": "NetworkTokenInput"
+      },
+      "OpenCardInput": {
+        "properties": {
+          "branch_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 20,
+            "title": "Branch Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "branch_token"
+        ],
+        "title": "OpenCardInput"
       },
       "PointsRuleInput": {
         "properties": {

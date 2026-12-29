@@ -1,10 +1,12 @@
 "use client";
 import { Alert, Loading, Title, useLoad } from "@fidelizacion/ui";
 import Link from "next/link";
-import { use } from "react";
+import { use, useEffect, useState } from "react";
 import { api, joinBusiness } from "@/lib/api";
+import { Cards } from "@/lib/card";
 import { Login } from "@/lib/login";
-import { Pay } from "@/lib/pay";
+import { isPaying, Pay } from "@/lib/pay";
+import { setCurrentBusiness } from "@/lib/preferences";
 import { useSession } from "@/lib/session";
 import { Private } from "@/lib/shell";
 
@@ -16,9 +18,21 @@ interface PublicBranch {
 }
 
 function Joined({ code, branch }: { code: string; branch: PublicBranch }) {
-  const { data, error } = useLoad(() => joinBusiness(code));
+  const [paying, setPaying] = useState(false);
+  const { data, error } = useLoad(async () => {
+    const joined = await joinBusiness(code);
+    await api.post("/me/cards", { branch_token: branch.branch_token }).catch(() => undefined);
+    return joined;
+  });
+  const tenant = data?.tenant_id;
+  useEffect(() => {
+    if (!tenant) return;
+    setCurrentBusiness(tenant);
+    setPaying(isPaying(tenant));
+  }, [tenant]);
   if (error) return <Alert>{error}</Alert>;
   if (!data) return <Loading />;
+  if (!paying) return <Cards only={data.tenant_id} onPay={() => setPaying(true)} />;
   const item = { id: code, name: branch.branch_name, branch_token: branch.branch_token };
   const business = {
     tenant_id: data.tenant_id,

@@ -17,4 +17,3 @@ function claimsOf(token: string): { aud?: string; sub?: string } {
 }
 
 export const qrKind = (token: string): QrKind => AUDIENCES[claimsOf(token).aud ?? ""] ?? "unknown";
-export const qrCustomer = (token: string) => claimsOf(token).sub ?? "";

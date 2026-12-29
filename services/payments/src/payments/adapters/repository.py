@@ -15,12 +15,19 @@ PAYMENT = (
     " WHERE tenant_id = :tenant_id"
 )
 INTENT = (
-    "SELECT id, branch_id, customer_id, amount_cents, status, expires_at, booking_id"
+    "SELECT id, branch_id, customer_id, amount_cents, status, expires_at, booking_id, cash"
     " FROM payment_intent"
 )
 SOURCE = (
     "SELECT id, tenant_id, branch_id, kind, is_primary, public_key, last_seen_at"
     " FROM payment_source"
+)
+
+UNDECIDED = (
+    "EXISTS (SELECT 1 FROM payment_event p WHERE p.tenant_id = i.tenant_id"
+    " AND p.branch_id = i.branch_id AND p.amount_cents = i.amount_cents"
+    " AND p.status IN ('REVIEW', 'UNMATCHED')"
+    " AND p.occurred_at BETWEEN i.created_at - interval '1 minute' AND i.expires_at)"
 )
 
 
@@ -104,7 +111,7 @@ class PaymentRepository(SqlRepository):
             " WHERE a.tenant_id = i.tenant_id AND a.name_hmac = :name AND NOT a.disabled"
             " AND a.customer_id = i.customer_id) AS known FROM payment_intent i"
             " WHERE i.tenant_id = :tenant_id AND i.branch_id = :branch"
-            " AND i.amount_cents = :amount AND i.status = 'OPEN'"
+            " AND i.amount_cents = :amount AND i.status = 'OPEN' AND NOT i.cash"
             " AND i.created_at <= CAST(:moment AS timestamptz) + interval '1 minute'"
             " AND i.expires_at >= :moment ORDER BY i.id FOR UPDATE",
             branch=branch_id,
@@ -136,7 +143,7 @@ class PaymentRepository(SqlRepository):
             " CROSS JOIN LATERAL ((SELECT 1 AS source, i.customer_id,"
             " row_number() OVER (ORDER BY i.id) AS place FROM payment_intent i"
             " WHERE i.tenant_id = p.tenant_id AND i.branch_id = p.branch_id"
-            " AND i.amount_cents = p.amount_cents AND i.status = 'OPEN'"
+            " AND i.amount_cents = p.amount_cents AND i.status = 'OPEN' AND NOT i.cash"
             " AND i.created_at <= p.occurred_at + interval '1 minute'"
             " AND i.expires_at >= p.occurred_at)"
             " UNION ALL (SELECT 2, c.customer_id, row_number() OVER (ORDER BY c.created_at)"
@@ -167,8 +174,9 @@ class PaymentRepository(SqlRepository):
     async def add_intent(self, intent: Intent, created_at: datetime) -> None:
         await self._run(
             "INSERT INTO payment_intent (id, tenant_id, branch_id, customer_id, amount_cents,"
-            " status, expires_at, booking_id, created_at) VALUES (:id, :tenant_id, :branch_id,"
-            " :customer_id, :amount_cents, :status, :expires_at, :booking_id, :created_at)",
+            " status, expires_at, booking_id, cash, created_at) VALUES (:id, :tenant_id,"
+            " :branch_id, :customer_id, :amount_cents, :status, :expires_at, :booking_id, :cash,"
+            " :created_at)",
             created_at=created_at,
             **asdict(intent),
         )
@@ -179,11 +187,90 @@ class PaymentRepository(SqlRepository):
         ).first()
         return Intent(**row._mapping) if row else None
 
-    async def close_intent(self, intent_id: UUID) -> None:
+    async def lock_intent(self, intent_id: UUID) -> Intent | None:
+        row = (
+            await self._run(
+                f"{INTENT} WHERE tenant_id = :tenant_id AND id = :id FOR UPDATE", id=intent_id
+            )
+        ).first()
+        return Intent(**row._mapping) if row else None
+
+    async def close_intent(self, intent_id: UUID, status: str = "MATCHED") -> None:
         await self._run(
-            "UPDATE payment_intent SET status = 'MATCHED'"
-            " WHERE tenant_id = :tenant_id AND id = :id",
+            "UPDATE payment_intent SET status = :status WHERE tenant_id = :tenant_id AND id = :id",
             id=intent_id,
+            status=status,
+        )
+
+    async def cancel_cash(self, branch_id: UUID, customer_id: UUID) -> None:
+        await self._run(
+            "UPDATE payment_intent SET status = 'CANCELLED' WHERE tenant_id = :tenant_id"
+            " AND branch_id = :branch AND customer_id = :customer AND cash AND status = 'OPEN'",
+            branch=branch_id,
+            customer=customer_id,
+        )
+
+    async def cancel_requests(self, branch_id: UUID, customer_id: UUID) -> None:
+        await self._run(
+            "UPDATE payment_intent SET status = 'CANCELLED' WHERE tenant_id = :tenant_id"
+            " AND branch_id = :branch AND customer_id = :customer AND booking_id IS NULL"
+            " AND status = 'OPEN'",
+            branch=branch_id,
+            customer=customer_id,
+        )
+
+    async def requests(self, branch_id: UUID | None) -> list[Intent]:
+        rows = await self._run(
+            "SELECT i.id, i.branch_id, i.customer_id, i.amount_cents, i.status, i.expires_at,"
+            " i.booking_id, i.cash FROM (SELECT DISTINCT ON (customer_id) * FROM payment_intent"
+            " WHERE tenant_id = :tenant_id AND branch_id = :branch AND booking_id IS NULL"
+            " AND status = 'OPEN' AND expires_at > now()"
+            " ORDER BY customer_id, created_at DESC) i"
+            " WHERE i.cash OR ((i.created_at < now() - interval '1 minute' OR NOT EXISTS"
+            " (SELECT 1 FROM payment_source s WHERE s.tenant_id = i.tenant_id"
+            " AND s.branch_id = i.branch_id AND s.active AND (s.kind = 'notipagos'"
+            " OR s.kind = 'android' AND s.public_key IS NOT NULL)))"
+            f" AND NOT {UNDECIDED}) ORDER BY i.created_at LIMIT 50",
+            branch=branch_id,
+        )
+        return [Intent(**row._mapping) for row in rows]
+
+    async def has_arrived(self, intent_id: UUID) -> bool:
+        result = await self._run(
+            f"SELECT {UNDECIDED} FROM payment_intent i"
+            " WHERE i.tenant_id = :tenant_id AND i.id = :id",
+            id=intent_id,
+        )
+        return bool(result.scalar_one())
+
+    async def approved_by_hand(
+        self, branch_id: UUID, amount: int, moment: datetime
+    ) -> tuple[UUID, UUID] | None:
+        row = (
+            await self._run(
+                "SELECT p.id, p.customer_id FROM payment_event p JOIN payment_intent i"
+                " ON i.tenant_id = p.tenant_id"
+                " AND i.id = CASE WHEN p.source = 'hand' THEN CAST(p.external_id AS uuid) END"
+                " WHERE p.tenant_id = :tenant_id AND p.branch_id = :branch"
+                " AND p.source = 'hand' AND p.status = 'MATCHED' AND p.amount_cents = :amount"
+                " AND p.occurred_at >= CAST(:moment AS timestamptz) - interval '1 minute'"
+                " AND i.created_at <= CAST(:moment AS timestamptz) + interval '1 minute'"
+                " AND NOT EXISTS (SELECT 1 FROM payment_event r"
+                " WHERE r.tenant_id = p.tenant_id AND r.repeats = p.id)"
+                " ORDER BY p.occurred_at LIMIT 1",
+                branch=branch_id,
+                amount=amount,
+                moment=moment,
+            )
+        ).first()
+        return (row.id, row.customer_id) if row else None
+
+    async def mark_repeat(self, payment_id: UUID, original_id: UUID) -> None:
+        await self._run(
+            "UPDATE payment_event SET repeats = :original"
+            " WHERE tenant_id = :tenant_id AND id = :id",
+            id=payment_id,
+            original=original_id,
         )
 
     async def verified_alias(self, name_hmac: bytes, threshold: int) -> UUID | None:

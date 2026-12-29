@@ -137,11 +137,13 @@ async function openTill(context: BrowserContext, owner: Page): Promise<Page> {
   await till.getByLabel("Código de activación").fill(activation!);
   await till.getByLabel("Crea un PIN").fill("284913");
   await till.getByRole("button", { name: "Abrir caja" }).click();
-  await expect(till.getByRole("button", { name: "Escanear" })).toBeVisible();
+  await expect(till.getByRole("heading", { name: "Pagos por aprobar" })).toBeVisible();
   return till;
 }
 
 async function scan(till: Page, value: string) {
+  const prizes = till.getByRole("button", { name: "Entregar premio", exact: true });
+  if (await prizes.isVisible()) await prizes.click();
   await till.getByLabel("O usa un lector de QR").fill(value);
   await till.getByRole("button", { name: "Leer" }).click();
 }
@@ -183,14 +185,48 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
   await owner.getByLabel("O pega las coordenadas").fill("-12.12186, -77.03065");
   await owner.getByRole("button", { name: "Guardar coordenadas" }).click();
   await expect(owner.getByText("Ubicado", { exact: true })).toBeVisible();
-  await form(owner, "Poner mi enlace");
-  await owner.getByLabel("Enlace de Google").fill("https://evil.example/review");
-  await owner.getByRole("button", { name: "Guardar enlace" }).click();
-  await expect(owner.getByText("Ese enlace no es de Google Maps")).toBeVisible();
-  await owner.getByLabel("Enlace de Google").fill(REVIEW);
-  await owner.getByRole("button", { name: "Guardar enlace" }).click();
-  await expect(owner.getByText("Activo", { exact: true })).toBeVisible();
   await shot(owner, "panel-qr");
+  await test.step("QR y NFC para opinar en Google", async () => {
+    await go(owner, "Opiniones");
+    const link = owner.getByLabel("Enlace de tu negocio en Google");
+    const store = owner.getByRole("button", { name: "Guardar enlace" });
+    for (const wrong of ["https://evil.example/review", "https://maps.app.goo.gl/abc123"]) {
+      await link.fill(wrong);
+      await store.click();
+      await expect(owner.getByText("no podemos abrir el cuadro para opinar")).toBeVisible();
+    }
+    await shot(owner, "panel-opiniones-nuevo");
+    await link.fill(REVIEW.replace("/review", ""));
+    await store.click();
+    await expect(owner.getByText("Activo", { exact: true })).toBeVisible();
+    expect(await readQr(owner, /^QR para opinar/)).toBe(REVIEW);
+    await shot(owner, "panel-opiniones");
+    await expect(owner.getByRole("button", { name: "Grabar tarjeta NFC" })).toHaveCount(0);
+    const android = await owners.newPage();
+    await android.addInitScript(() => {
+      const seen: unknown[] = [];
+      class NDEFReader {
+        async write(message: unknown) {
+          seen.push(message);
+        }
+        async makeReadOnly() {
+          seen.push("locked");
+        }
+      }
+      Object.assign(window, { NDEFReader, seen });
+    });
+    await android.goto(`${PANEL}/opiniones`);
+    await android.getByRole("button", { name: "Grabar tarjeta NFC" }).click();
+    await expect(android.getByText("Tarjeta grabada")).toBeVisible();
+    await android.getByRole("button", { name: "Bloquear para que nadie la cambie" }).click();
+    await android.getByRole("button", { name: "Bloquear tarjeta", exact: true }).click();
+    await expect(android.getByText("Tarjeta bloqueada")).toBeVisible();
+    expect(await android.evaluate(() => (window as unknown as { seen: unknown }).seen)).toEqual([
+      { records: [{ recordType: "url", data: REVIEW }] },
+      "locked",
+    ]);
+    await android.close();
+  });
 
   const customer = await customers.newPage();
   const number = phone();
@@ -203,7 +239,23 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     await customer.getByRole("button", { name: "Enviarme el código" }).click();
     await customer.getByLabel("Código").fill(await received(`+51${number}`));
     await customer.getByRole("button", { name: "Entrar" }).click();
+    await expect(customer.getByRole("heading", { level: 1 })).toHaveText("Mi tarjeta");
+    await expect(customer.locator(".stamp-card").getByText("Café Quilla")).toBeVisible();
+    await expect(customer.getByText("Te faltan 3 sellos")).toBeVisible();
+    await expect(customer.getByRole("button", { name: "Cambiar de tarjeta" })).toHaveCount(0);
+    await shot(customer, "pwa-escaneo");
+    await customer.getByRole("button", { name: "Estoy pagando" }).click();
     await expect(customer.getByRole("heading", { level: 1 })).toHaveText("¿Cuánto vas a pagar?");
+  });
+
+  await test.step("sin celular conectado, la caja ve el aviso de Yape", async () => {
+    await customer.getByLabel("Monto en soles").fill("5");
+    await customer.getByRole("button", { name: "Pagar con Yape o Plin" }).click();
+    await expect(customer.getByText("Esperando tu pago")).toBeVisible();
+    await expect(till.getByText(/Cliente \w+, Yape o Plin/)).toBeVisible();
+    await shot(till, "caja-yape");
+    await till.getByRole("button", { name: "No pagó" }).click();
+    await expect(customer.getByText("La caja no aprobó ese pago")).toBeVisible();
   });
 
   const listener = new Phone();
@@ -219,7 +271,7 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
 
   await test.step("la caja confirma el primer pago y el segundo se sella solo", async () => {
     await customer.getByLabel("Monto en soles").fill("12.50");
-    await customer.getByRole("button", { name: "Voy a pagar" }).click();
+    await customer.getByRole("button", { name: "Pagar con Yape o Plin" }).click();
     await expect(customer.getByRole("heading", { level: 1 })).toHaveText(
       /Yapea S\/\s12.50 exactos/,
     );
@@ -227,7 +279,6 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     const external = crypto.randomUUID();
     expect(await listener.report(1250, external)).toEqual(["REVIEW"]);
     expect(await listener.report(1250, external)).toEqual(["DUPLICATE"]);
-    await till.getByRole("button", { name: "Pagos por revisar" }).click();
     await shot(till, "caja-pagos");
     await till.getByRole("button", { name: /Es el cliente/ }).click();
     await expect(customer.getByRole("heading", { name: "Sumaste un sello" })).toBeVisible();
@@ -242,30 +293,40 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     await expect(customer.getByText("Te faltan 2 sellos")).toBeVisible();
     await customer.getByRole("link", { name: "Estoy pagando" }).click();
     await customer.getByLabel("Monto en soles").fill("8");
-    await customer.getByRole("button", { name: "Voy a pagar" }).click();
+    await customer.getByRole("button", { name: "Pagar con Yape o Plin" }).click();
     await expect(customer.getByText("Esperando tu pago")).toBeVisible();
     expect(await listener.report(800)).toEqual(["MATCHED"]);
     await customer.getByRole("link", { name: "Ver mi tarjeta" }).click();
     await expect(customer.getByText("Te falta 1 sello")).toBeVisible();
-    await till.getByRole("button", { name: "Escanear", exact: true }).click();
   });
 
   await test.step("sellos en efectivo y canje", async () => {
-    for (const missing of ["Completaste tu tarjeta"]) {
-      await customer.getByRole("button", { name: "Mi QR" }).click();
-      await scan(till, await readQr(customer, "Mi QR para sumar"));
-      await till.getByRole("button", { name: "Sellar", exact: true }).click();
-      await expect(till.getByRole("heading", { name: "Sellado" })).toBeVisible();
-      await shot(till, "caja-sellado");
-      await wide(till, "pc-caja");
-      await till.getByRole("button", { name: "Siguiente cliente" }).click();
-      await customer.getByRole("button", { name: "Cerrar" }).click();
-      await expect(customer.getByText(missing)).toBeVisible();
-    }
+    await expect(customer.getByRole("button", { name: "Mi QR" })).toHaveCount(0);
+    const payInCash = async (amount: string) => {
+      await customer.getByRole("link", { name: "Estoy pagando" }).click();
+      await customer.getByLabel("Monto en soles").fill(amount);
+      await customer.getByRole("button", { name: "Pagué en efectivo" }).click();
+      await expect(customer.getByText("Esperando a la caja")).toBeVisible();
+    };
+    await payInCash("9");
+    await till.getByRole("button", { name: "No pagó" }).click();
+    await expect(customer.getByText("La caja no aprobó ese pago")).toBeVisible();
+    await customer.getByRole("link", { name: "Volver a mi tarjeta" }).click();
+    await expect(customer.getByText("Te falta 1 sello")).toBeVisible();
+    await payInCash("7.50");
+    await shot(customer, "pwa-efectivo");
+    await expect(till.getByRole("button", { name: "Sí pagó, sellar" })).toBeVisible();
+    await shot(till, "caja-efectivo");
+    await wide(till, "pc-caja");
+    await till.getByRole("button", { name: "Sí pagó, sellar" }).click();
+    await expect(customer.getByRole("heading", { name: "Completaste tu tarjeta" })).toBeVisible();
     await expect(customer.getByRole("link", { name: "Puntúanos en Google" })).toHaveAttribute(
       "href",
       REVIEW,
     );
+    await customer.getByRole("link", { name: "Ver mi tarjeta" }).click();
+    await expect(customer.getByRole("heading", { level: 1, name: "Mi tarjeta" })).toBeVisible();
+    await expect(customer.getByText("Completaste tu tarjeta. Tienes Café gratis.")).toBeVisible();
     await shot(customer, "pwa-tarjeta");
     await customer.getByRole("button", { name: "Canjear Café gratis" }).click();
     const code = await readQr(customer, /QR para canjear/);
@@ -313,7 +374,7 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     await shot(owner, "panel-horario");
     await owner.getByRole("button", { name: "Guardar horario" }).click();
     await expect(owner.getByText("Horario guardado")).toBeVisible();
-    await customer.getByRole("link", { name: "Citas" }).click();
+    await customer.goto(`${PWA}/citas`);
     await customer.getByRole("link", { name: "Café Quilla" }).click();
     const tomorrow = new Intl.DateTimeFormat("es-PE", {
       dateStyle: "full",
@@ -343,10 +404,14 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
   });
 
   await test.step("promoción solo con consentimiento", async () => {
-    await customer.getByRole("link", { name: "Cuenta" }).click();
+    await customer.goto(PWA);
+    await expect(customer.getByRole("heading", { level: 1, name: "Mi tarjeta" })).toBeVisible();
+    await expect(customer.getByRole("navigation")).toHaveCount(0);
+    await expect(customer.getByText("Tu próxima cita")).toHaveCount(0);
+    await customer.getByRole("link", { name: "Privacidad y ajustes" }).click();
     await customer.getByRole("switch", { name: "Café Quilla" }).click();
     await expect(customer.getByRole("switch", { name: "Café Quilla" })).toBeChecked();
-    await shot(customer, "pwa-cuenta");
+    await shot(customer, "pwa-ajustes");
     await expect(async () => {
       await go(owner, "Promociones");
       await go(owner, "Clientes");
@@ -382,8 +447,7 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     await expect(owner.getByText("Promoción en camino")).toBeVisible();
     await shot(owner, "panel-promociones");
     await expect(async () => {
-      await customer.getByRole("link", { name: "Cuenta" }).click();
-      await customer.getByRole("link", { name: "Avisos" }).click();
+      await customer.goto(`${PWA}/avisos`);
       const notice = customer.getByRole("heading", { name: "Cita confirmada" });
       await expect(notice).toBeVisible({ timeout: 1500 });
     }).toPass({ timeout: 15_000 });
@@ -394,11 +458,11 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
   await test.step("oferta para quienes están cerca", async () => {
     await customers.setGeolocation({ latitude: -12.12366, longitude: -77.03065, accuracy: 15 });
     await customers.grantPermissions(["geolocation"], { origin: PWA });
-    await customer.getByRole("link", { name: "Cuenta" }).click();
+    await customer.goto(`${PWA}/ajustes`);
     await customer.getByRole("switch", { name: "También cuando esté cerca" }).click();
     await expect(customer.getByText("Si lanza una oferta mientras estás cerca")).toBeVisible();
-    await shot(customer, "pwa-cuenta-cerca");
-    await wide(customer, "pc-cuenta");
+    await shot(customer, "pwa-ajustes-cerca");
+    await wide(customer, "pc-ajustes");
     await expect(async () => {
       await go(owner, "Pagos");
       await owner.getByRole("link", { name: "Inicio" }).click();
@@ -421,10 +485,11 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
       return;
     }
     await expect(owner.getByText("Promoción en camino")).toBeVisible();
-    await customer.getByRole("link", { name: "Tarjetas" }).click();
-    await expect(
-      customer.getByRole("heading", { name: "Café 2x1 la próxima media hora" }),
-    ).toBeVisible({ timeout: 90_000 });
+    await expect(async () => {
+      await customer.goto(`${PWA}/avisos`);
+      const offer = customer.getByRole("heading", { name: "Café 2x1 la próxima media hora" });
+      await expect(offer).toBeVisible({ timeout: 2000 });
+    }).toPass({ timeout: 90_000 });
     await shot(customer, "pwa-oferta");
   });
 
@@ -443,9 +508,7 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     await go(other, "Red de negocios");
     await other.getByRole("button", { name: "Aceptar" }).click();
     await expect(other.getByText("Activo", { exact: true })).toBeVisible();
-    await customer.getByRole("link", { name: "Cuenta" }).click();
-    await expect(customer.getByRole("button", { name: "Cerrar sesión" })).toBeVisible();
-    await customer.getByRole("link", { name: "Tarjetas" }).click();
+    await customer.goto(PWA);
     await customer.getByRole("button", { name: "Usar en otro negocio" }).click();
     await customer.getByLabel("Cuántos usar").fill("1");
     await customer.getByRole("button", { name: "Mostrar QR" }).click();
@@ -465,8 +528,8 @@ test("un negocio y su cliente, de la primera visita al premio y la red", async (
     expect(cookies.every((item) => item.httpOnly && item.secure)).toBe(true);
     await customers.clearCookies({ name: "__Host-fid-c-access" });
     await customer.reload();
-    await expect(customer.getByRole("heading", { level: 1, name: "Mis tarjetas" })).toBeVisible();
-    await customer.getByRole("link", { name: "Cuenta" }).click();
+    await expect(customer.getByRole("heading", { level: 1, name: "Mi tarjeta" })).toBeVisible();
+    await customer.getByRole("link", { name: "Privacidad y ajustes" }).click();
     await customer.getByRole("button", { name: "Cerrar sesión" }).click();
     await expect(customer.getByLabel("Celular", { exact: true })).toBeVisible();
     await customer.reload();

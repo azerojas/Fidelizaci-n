@@ -4,6 +4,7 @@
 |---|---|---|
 | Un negocio lee datos de otro | Autorización, `tenant_id` y RLS forzada | `test_security.py` y `assert_rls` en cada servicio |
 | Cajero se regala sellos | Celular vinculado, límite diario, motivo y auditoría | `self_assignment` en `loyalty` y `payments` |
+| Avisar un pago falso, en efectivo o con billetera | La caja comprueba el dinero y aprueba, vence a los 10 minutos, uno por cliente y local; un aviso automático posterior no da otro sello | `test_payments.py` |
 | Reuso o copia de un QR | Vigencia corta y uso único | `test_flows.py`, prueba de punta a punta |
 | Pago falso por webhook | HMAC o reconsulta; URL revocable | Pruebas de `payments` |
 | Celular de cobro robado | Clave en Keystore, revocación desde el panel | Pruebas de `payments`; falta Play Integrity |

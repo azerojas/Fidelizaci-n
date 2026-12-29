@@ -2,7 +2,6 @@
 import {
   Alert,
   Button,
-  Choice,
   Field,
   Form,
   Loading,
@@ -11,7 +10,6 @@ import {
   money,
   newKey,
   OfflineBar,
-  parseCents,
   qrKind,
   type Session,
   Tabs,
@@ -24,7 +22,7 @@ import {
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { Payments } from "@/lib/payments";
+import { PaymentRequests, Payments } from "@/lib/payments";
 import { Scanner } from "@/lib/scanner";
 
 function Enroll({ onDone }: { onDone: () => void }) {
@@ -116,93 +114,13 @@ function CashierLogin({ onDone, onEnroll }: { onDone: () => void; onEnroll: () =
   );
 }
 
-const REASONS = [
-  { value: "Pago en efectivo", text: "Pagó en efectivo" },
-  { value: "El pago no se detectó", text: "El pago no se detectó" },
-  { value: "Cortesía", text: "Cortesía" },
-  { value: "otro", text: "Otro motivo" },
-] as const;
-
 type Step =
   | { view: "scan"; message?: string }
-  | { view: "stamp"; token: string; key: string }
   | { view: "done"; title: string; detail: string };
-
-function Stamp({
-  token,
-  idempotency,
-  onDone,
-}: {
-  token: string;
-  idempotency: string;
-  onDone: (step: Step) => void;
-}) {
-  const [amount, setAmount] = useState("");
-  const [reason, setReason] = useState("Pago en efectivo");
-  const [other, setOther] = useState(false);
-  const { busy, error, run, setError } = useAction();
-  const save = () => {
-    if (!reason.trim()) return setError("Escribe por qué das el sello a mano.");
-    const amount_cents = amount ? parseCents(amount) : null;
-    if (amount && !amount_cents) return setError("Escribe el monto en soles, por ejemplo 12.50.");
-    void run(async () => {
-      const result = await api.post<{ units: number; balance: number }>(
-        "/stamps/manual",
-        { card_token: token, amount_cents, reason },
-        idempotency,
-      );
-      onDone({
-        view: "done",
-        title: "Sellado",
-        detail: `Sumó ${result.units}. Ahora tiene ${result.balance}.`,
-      });
-    });
-  };
-  return (
-    <Form onSubmit={save}>
-      <Title icon="star">Sellar tarjeta</Title>
-      <Choice
-        label="¿Por qué lo das a mano?"
-        value={other ? "otro" : reason}
-        onChange={(value) => {
-          setOther(value === "otro");
-          setReason(value === "otro" ? "" : value);
-        }}
-        options={REASONS}
-      />
-      {other && (
-        <Field
-          label="Motivo"
-          minLength={3}
-          maxLength={200}
-          required
-          autoFocus
-          value={reason}
-          onChange={(event) => setReason(event.target.value)}
-        />
-      )}
-      <Field
-        label="Monto en soles"
-        hint="Opcional, salvo que tu tarjeta premie según lo gastado."
-        inputMode="decimal"
-        autoComplete="off"
-        value={amount}
-        onChange={(event) => setAmount(event.target.value)}
-      />
-      <Alert>{error}</Alert>
-      <Button type="submit" busy={busy}>
-        Sellar
-      </Button>
-      <Button tone="text" onClick={() => onDone({ view: "scan" })}>
-        Volver a escanear
-      </Button>
-    </Form>
-  );
-}
 
 function Till({ onLeave }: { onLeave: () => void }) {
   const [step, setStep] = useState<Step>({ view: "scan" });
-  const [tab, setTab] = useState<"scan" | "payments">("scan");
+  const [tab, setTab] = useState<"scan" | "payments">("payments");
   const wide = useWide();
   const [turn, setTurn] = useState(0);
   const reading = useRef(false);
@@ -216,7 +134,6 @@ function Till({ onLeave }: { onLeave: () => void }) {
     reading.current = true;
     try {
       const kind = qrKind(token);
-      if (kind === "card") return go({ view: "stamp", token, key: newKey() });
       if (kind === "redemption") {
         const body = { redemption_token: token };
         const done = await api.post<{ reward_name: string; balance: number }>(
@@ -242,7 +159,7 @@ function Till({ onLeave }: { onLeave: () => void }) {
           detail: `Lo pagará ${done.issuer_name} al liquidar.`,
         });
       }
-      go({ view: "scan", message: "Ese QR no es de una tarjeta de cliente." });
+      go({ view: "scan", message: "Ese QR no es de un premio." });
     } catch (problem) {
       go({ view: "scan", message: messageOf(problem) });
     } finally {
@@ -276,22 +193,20 @@ function Till({ onLeave }: { onLeave: () => void }) {
             value={tab}
             onChange={(value) => setTab(value as typeof tab)}
             options={[
-              ["scan", "Escanear"],
-              ["payments", "Pagos por revisar"],
+              ["payments", "Pagos"],
+              ["scan", "Entregar premio"],
             ]}
           />
         )}
         <Alert>{error}</Alert>
         <div className="counter">
           {(wide || tab === "scan") && (
-            <section className="stack" aria-label="Escanear">
+            <section className="stack" aria-label="Entregar premio">
               {step.view === "scan" ? (
                 <>
                   <Alert>{step.message}</Alert>
                   <Scanner key={turn} onRead={(value) => void read(value)} />
                 </>
-              ) : step.view === "stamp" ? (
-                <Stamp token={step.token} idempotency={step.key} onDone={go} />
               ) : (
                 <div className="result" role="status">
                   <Mark />
@@ -302,7 +217,12 @@ function Till({ onLeave }: { onLeave: () => void }) {
               )}
             </section>
           )}
-          {(wide || tab === "payments") && <Payments cashier />}
+          {(wide || tab === "payments") && (
+            <div className="stack">
+              <PaymentRequests />
+              <Payments cashier />
+            </div>
+          )}
         </div>
         <ThemeButton className="button text" />
       </main>

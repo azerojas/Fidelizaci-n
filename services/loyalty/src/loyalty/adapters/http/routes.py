@@ -15,6 +15,7 @@ from loyalty.adapters.http.schemas import (
     LogoInput,
     LogoOutput,
     ManualStampInput,
+    OpenCardInput,
     ProgramInput,
     ProgramOutput,
     ProgramUpdate,
@@ -30,6 +31,7 @@ from loyalty.adapters.http.security import Services, guard, once, services
 from loyalty.adapters.messaging.consumer import handle_event
 from loyalty.adapters.persistence.rules import dump_rule
 from loyalty.application.commands.grant import ManualStamp, grant_manual
+from loyalty.application.commands.open_card import open_card
 from loyalty.application.commands.programs import (
     add_reward,
     create_program,
@@ -238,6 +240,14 @@ async def my_cards(
     deps: Deps, actor: Annotated[Actor, Depends(guard("cards:own", 60))]
 ) -> list[CardOutput]:
     return [CardOutput.model_validate(card) for card in await deps.cards.cards(actor.id)]
+
+
+@router.post("/me/cards", status_code=204)
+async def post_my_card(
+    body: OpenCardInput, deps: Deps, actor: Annotated[Actor, Depends(guard("cards:own", 20))]
+) -> None:
+    async with deps.uow(deps.read_branch(body.branch_token).tenant_id) as uow:
+        await open_card(uow, actor.id)
 
 
 @router.post("/me/card-token")

@@ -68,6 +68,13 @@ export interface Payment {
   payer_name: string | null;
   candidates: string[];
 }
+export interface PaymentRequest {
+  id: string;
+  customer_id: string;
+  amount_cents: number;
+  expires_at: string;
+  cash: boolean;
+}
 export interface Service {
   id: string;
   name: string;

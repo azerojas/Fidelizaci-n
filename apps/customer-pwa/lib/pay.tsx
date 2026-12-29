@@ -37,6 +37,7 @@ interface Intent {
   amount_cents: number;
   status: "OPEN" | "MATCHED" | "EXPIRED" | "CANCELLED";
   expires_at: string;
+  cash: boolean;
 }
 
 interface Shop {
@@ -59,6 +60,8 @@ function saved(tenant: string): Waiting | null {
     return null;
   }
 }
+
+export const isPaying = (tenant: string) => saved(tenant) !== null;
 
 function save(tenant: string, value: Waiting | null) {
   try {
@@ -131,6 +134,7 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
   const [claimed, setClaimed] = useState<boolean | null>(null);
   const [, redraw] = useState(0);
   const key = useRef(newKey());
+  const lastCash = useRef(false);
   const { busy, error, run, setError } = useAction();
   const branch = branches.find((item) => item.id === branchId);
   const expired =
@@ -147,7 +151,7 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
       .get<Intent>(`/me/payment-intents/${open.id}`)
       .then((found) => {
         setBefore(open.before);
-        if (found.status === "OPEN" || found.status === "MATCHED") setIntent(found);
+        if (found.status !== "EXPIRED") setIntent(found);
         if (found.status !== "OPEN") save(tenant, null);
       })
       .catch(() => undefined);
@@ -167,6 +171,11 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
     waiting ? 2500 : null,
   );
 
+  const send = (cash: boolean) => {
+    if (cash !== lastCash.current) key.current = newKey();
+    lastCash.current = cash;
+    start(cash);
+  };
   const change = (value: string) => {
     setAmount(value);
     setClaimed(null);
@@ -177,10 +186,10 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
     if (!cents) setError("Escribe el monto en soles, por ejemplo 12.50.");
     else if (branch) void run(() => operation(cents, branch.branch_token));
   };
-  const start = () =>
+  const start = (cash: boolean) =>
     withAmount(async (amount_cents, branch_token) => {
       const balance = (await cardOf(tenant))?.balance ?? 0;
-      const body = { branch_token, amount_cents };
+      const body = { branch_token, amount_cents, cash };
       const created = await api.post<Intent>("/me/payment-intents", body, key.current);
       key.current = newKey();
       setBefore(balance);
@@ -199,13 +208,32 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
 
   if (intent?.status === "MATCHED")
     return <Received shop={business} amount={intent.amount_cents} before={before} />;
+  if (waiting && intent.cash)
+    return (
+      <div className="stack">
+        <StepTitle key={intent.id}>Paga {money(intent.amount_cents)} en caja</StepTitle>
+        <p>
+          Dile a la caja de <strong>{business.name}</strong> que eres el cliente{" "}
+          <strong>{session && shortId(session.id)}</strong>. Cuando apruebe tu pago, tu sello
+          aparece solo.
+        </p>
+        <Notice icon="clock" title="Esperando a la caja">
+          <p>
+            Te esperamos <Countdown until={intent.expires_at} />
+          </p>
+        </Notice>
+        <Button tone="text" onClick={restart}>
+          Cambiar el monto
+        </Button>
+      </div>
+    );
   if (waiting && intent)
     return (
       <div className="stack">
         <StepTitle key={intent.id}>Yapea {money(intent.amount_cents)} exactos</StepTitle>
         <p>
-          Abre Yape o Plin y paga a <strong>{business.name}</strong>. Vuelve aquí: tu sello aparece
-          solo.
+          Abre Yape o Plin y paga a <strong>{business.name}</strong>. Vuelve aquí para ver
+          tu sello.
         </p>
         <Notice icon="clock" title="Esperando tu pago">
           <p>
@@ -213,9 +241,10 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
           </p>
         </Notice>
         {session && (
-          <Notice icon="star" tone="warn" title="¿Es tu primer pago aquí?">
+          <Notice icon="star" tone="warn" title="Avisa en caja">
             <p>
-              La caja lo confirma. Dile que eres el cliente <strong>{shortId(session.id)}</strong>
+              Si tu sello no aparece solo, dile a la caja que eres el cliente{" "}
+              <strong>{shortId(session.id)}</strong> para que confirme tu pago.
             </p>
           </Notice>
         )}
@@ -225,17 +254,21 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
       </div>
     );
   return (
-    <Form onSubmit={start}>
+    <Form onSubmit={() => send(false)}>
       <Title level={1} icon="coins">
         ¿Cuánto vas a pagar?
       </Title>
       <p>
         En <strong>{business.name}</strong>
       </p>
+      {intent?.status === "CANCELLED" && (
+        <Alert>La caja no aprobó ese pago. Revisa el monto con ella y vuelve a avisar.</Alert>
+      )}
       {expired && (
         <Alert>
-          Se acabó el tiempo y no vimos el pago. Si ya pagaste, toca «Ya pagué»; si no, empieza de
-          nuevo.
+          {intent.cash
+            ? "Se acabó el tiempo y la caja no aprobó el pago. Vuelve a avisar cuando estés en caja."
+            : "Se acabó el tiempo y no vimos el pago. Si ya pagaste, vuelve a avisar con el mismo monto y pide a la caja que lo confirme."}
         </Alert>
       )}
       {branches.length > 1 && (
@@ -251,7 +284,7 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
       )}
       <MoneyField
         label="Monto en soles"
-        hint="Escribe el mismo monto que vas a yapear."
+        hint="Escribe el monto exacto de tu compra."
         value={amount}
         onChange={change}
       />
@@ -260,14 +293,17 @@ export function Pay({ business, branches }: { business: Shop; branches: Branch[]
         <Status>
           {claimed
             ? "Encontramos tu pago. El negocio lo confirmará y te llegará el sello."
-            : "Todavía no vemos ese pago. Muestra tu constancia en caja para que te sellen."}
+            : "Todavía no vemos ese pago. Toca «Pagar con Yape o Plin» sin volver a pagar y muestra tu constancia en caja para que lo confirme."}
         </Status>
       )}
       <Button type="submit" busy={busy}>
-        Voy a pagar
+        Pagar con Yape o Plin
       </Button>
-      <Button tone="plain" disabled={busy} onClick={claim}>
-        Ya pagué
+      <Button tone="plain" disabled={busy} onClick={() => send(true)}>
+        Pagué en efectivo
+      </Button>
+      <Button tone="text" disabled={busy} onClick={claim}>
+        Ya yapeé y no llegó mi sello
       </Button>
     </Form>
   );

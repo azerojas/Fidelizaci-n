@@ -8,6 +8,7 @@ from pydantic import BaseModel
 from service_kit.auth import MANAGERS, STAFF, Actor, Role, TokenVerifier
 from service_kit.guard import Guard
 from service_kit.idempotency import Ledger, body_hash, run_once
+from service_kit.platform import BranchRef
 from service_kit.ratelimit import RateLimiter
 
 from loyalty.application.ports.cards import CardReader
@@ -37,6 +38,7 @@ class Services:
     internal: TokenVerifier
     internal_account: str
     limiter: RateLimiter
+    read_branch: Callable[[str], BranchRef]
 
 
 def services(request: Request) -> Services:

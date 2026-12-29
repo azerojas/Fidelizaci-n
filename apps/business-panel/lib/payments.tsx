@@ -9,11 +9,9 @@ import {
   formatDateTime,
   Loading,
   money,
-  qrCustomer,
-  qrKind,
-  Sheet,
   shortId,
   Tag,
+  Title,
   useAction,
   useFeedback,
   useLoad,
@@ -21,8 +19,7 @@ import {
   Who,
 } from "@fidelizacion/ui";
 import { useState } from "react";
-import { api, type Payment } from "./api";
-import { Scanner } from "./scanner";
+import { api, type PaymentRequest, type Payment } from "./api";
 
 const FILTERS = [
   ["REVIEW", "Por revisar"],
@@ -33,22 +30,72 @@ const FILTERS = [
 const TONES: Record<string, string> = { REVIEW: "warn", MATCHED: "ok" };
 
 const walletName = (wallet: string) =>
-  wallet === "plin" ? "Plin" : wallet === "yape" ? "Yape" : wallet;
+  ({ plin: "Plin", yape: "Yape", cash: "Efectivo", hand: "Yape o Plin" })[wallet] ?? wallet;
+
+export function PaymentRequests() {
+  const { tell } = useFeedback();
+  const { data, error, reload } = useLoad(() => api.get<PaymentRequest[]>("/payment-requests"));
+  const { busy, error: problem, run } = useAction();
+  usePolling(reload, 5_000);
+  const answer = (item: PaymentRequest, action: "approve" | "reject") =>
+    run(async () => {
+      try {
+        await api.post(`/payment-requests/${item.id}/${action}`);
+        const who = shortId(item.customer_id);
+        tell(action === "approve" ? `Sello para el cliente ${who}` : `Rechazaste al cliente ${who}`);
+      } finally {
+        await reload();
+      }
+    });
+  return (
+    <section className="sheet-block" aria-label="Pagos por aprobar">
+      <Title icon="coins">Pagos por aprobar</Title>
+      <Alert>{error ?? problem}</Alert>
+      {data?.length === 0 && (
+        <p className="soft">
+          Cuando un cliente avise que paga con Yape, Plin o efectivo, aparecerá aquí para que lo
+          apruebes.
+        </p>
+      )}
+      {data?.some((item) => !item.cash) && (
+        <p>Antes de aprobar un Yape o Plin, comprueba en tu app que el dinero llegó.</p>
+      )}
+      <ul className="lines">
+        {data?.map((item) => (
+          <li key={item.id} className="doubt">
+            <div>
+              <h3 className="number-big">{money(item.amount_cents)}</h3>
+              <p className="soft">
+                Cliente {shortId(item.customer_id)}, {walletName(item.cash ? "cash" : "hand")}
+              </p>
+            </div>
+            <div className="row">
+              <Button disabled={busy} onClick={() => void answer(item, "approve")}>
+                Sí pagó, sellar
+              </Button>
+              <Button tone="plain" disabled={busy} onClick={() => void answer(item, "reject")}>
+                No pagó
+              </Button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function Payments({ cashier = false }: { cashier?: boolean }) {
   const { ask, tell } = useFeedback();
   const [status, setStatus] = useState("REVIEW");
-  const [scanning, setScanning] = useState<Payment | null>(null);
   const { data, error, reload } = useLoad(
     () => api.get<Payment[]>(`/payments?status=${status}`),
     [status],
   );
-  const { busy, error: problem, run, setError } = useAction();
+  const { busy, error: problem, run } = useAction();
   usePolling(reload, 10_000);
   const confirm = (payment: Payment, customer_id: string) =>
     run(async () => {
       await api.post(`/payments/${payment.id}/confirm`, { customer_id });
-      setScanning(null);
       tell(`Sello para el cliente ${shortId(customer_id)}`);
       await reload();
     });
@@ -74,7 +121,7 @@ export function Payments({ cashier = false }: { cashier?: boolean }) {
         options={FILTERS.map(([value, text]) => ({ value, text }))}
       />
       {!cashier && ["REVIEW", "UNMATCHED"].includes(status) && (
-        <p className="soft">La caja del local los asigna escaneando la tarjeta del cliente.</p>
+        <p className="soft">La caja del local los asigna al cliente que avisó.</p>
       )}
       <Alert>{error ?? problem}</Alert>
       {!data && !error && <Loading />}
@@ -153,13 +200,9 @@ export function Payments({ cashier = false }: { cashier?: boolean }) {
                     Es el cliente {shortId(customer)}
                   </Button>
                 ))}
-                {item.candidates.length > 0 ? (
-                  <Button tone="plain" onClick={() => setScanning(item)}>
-                    Escanear tarjeta
-                  </Button>
-                ) : (
+                {item.candidates.length === 0 && (
                   <p className="soft">
-                    Pide al cliente que abra «Estoy pagando», escriba este monto y toque «Ya pagué».
+                    Pide al cliente que abra «Estoy pagando», escriba este monto y toque «Ya yapeé y no llegó mi sello».
                   </p>
                 )}
               </div>
@@ -167,28 +210,6 @@ export function Payments({ cashier = false }: { cashier?: boolean }) {
           </li>
         ))}
       </ul>
-      {scanning && (
-        <Sheet
-          icon="coins"
-          title={`Pago de ${money(scanning.amount_cents)}`}
-          onClose={() => setScanning(null)}
-        >
-          <Alert>{problem}</Alert>
-          <Scanner
-            key={problem}
-            onRead={(value) => {
-              const customer = qrCustomer(value);
-              if (qrKind(value) !== "card")
-                setError("Ese no es el QR de un cliente. Pídele que abra «Mi QR».");
-              else if (!scanning.candidates.includes(customer))
-                setError(
-                  `El cliente ${shortId(customer)} no avisó un pago de este monto en este local.`,
-                );
-              else void confirm(scanning, customer);
-            }}
-          />
-        </Sheet>
-      )}
     </section>
   );
 }

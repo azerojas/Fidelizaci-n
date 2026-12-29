@@ -84,12 +84,25 @@ class IntentInput(Input):
     amount_cents: Cents
 
 
+class NewIntentInput(IntentInput):
+    cash: bool = False
+
+
 class IntentOutput(Output):
     id: UUID
     amount_cents: int
     status: str
     expires_at: datetime
     booking_id: UUID | None
+    cash: bool
+
+
+class RequestOutput(Output):
+    id: UUID
+    customer_id: UUID
+    amount_cents: int
+    expires_at: datetime
+    cash: bool
 
 
 class ClaimOutput(BaseModel):
@@ -216,7 +229,7 @@ async def put_settings(
 
 @router.post("/me/payment-intents", status_code=201)
 async def post_intent(
-    body: IntentInput,
+    body: NewIntentInput,
     key: IdempotencyKey,
     core: CoreDep,
     actor: Annotated[Actor, Depends(guard("intents:own", 10))],
@@ -224,7 +237,9 @@ async def post_intent(
     branch = core.read_branch(body.branch_token)
 
     async def operation(repo: PaymentRepository) -> Intent:
-        return await use_cases.create_intent(repo, branch.branch_id, actor.id, body.amount_cents)
+        return await use_cases.create_intent(
+            repo, branch.branch_id, actor.id, body.amount_cents, cash=body.cash
+        )
 
     route = "POST /me/payment-intents"
     return await once(
@@ -309,6 +324,41 @@ async def confirm_payment(
             ),
             tools,
         )
+
+
+@router.get("/payment-requests")
+async def list_requests(
+    core: CoreDep, actor: Annotated[Actor, Depends(guard("payments:confirm", 60))]
+) -> list[RequestOutput]:
+    async with core.tenant(PaymentRepository, actor.tenant) as repo:
+        found = await repo.requests(actor.branch_id)
+    return [RequestOutput.model_validate(item) for item in found]
+
+
+@router.post("/payment-requests/{intent_id}/approve")
+async def approve_payment_request(
+    intent_id: UUID,
+    core: CoreDep,
+    tools: ToolsDep,
+    actor: Annotated[Actor, Depends(guard("payments:confirm", 30))],
+) -> PaymentOutput:
+    async with core.tenant(PaymentRepository, actor.tenant) as repo:
+        return show(
+            await use_cases.approve_request(
+                repo, actor.id, actor.linked_customer_id, actor.branch_id, intent_id
+            ),
+            tools,
+        )
+
+
+@router.post("/payment-requests/{intent_id}/reject", status_code=204)
+async def reject_payment_request(
+    intent_id: UUID,
+    core: CoreDep,
+    actor: Annotated[Actor, Depends(guard("payments:confirm", 30))],
+) -> None:
+    async with core.tenant(PaymentRepository, actor.tenant) as repo:
+        await use_cases.reject_request(repo, actor.id, actor.branch_id, intent_id)
 
 
 @router.post("/payments/{payment_id}/refund")

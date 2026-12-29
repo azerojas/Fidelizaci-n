@@ -161,6 +161,10 @@ class CardRewardOutput(Output):
     available: bool
 
 
+class OpenCardInput(Input):
+    branch_token: Token
+
+
 class CardOutput(Output):
     account_id: UUID
     tenant_id: UUID

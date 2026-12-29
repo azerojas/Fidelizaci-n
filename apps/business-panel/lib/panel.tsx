@@ -48,6 +48,7 @@ const GROUPS: readonly (readonly [string, readonly Item[]])[] = [
     [
       ["/programa", "Mi tarjeta", "card"],
       ["/promociones", "Promociones", "megaphone"],
+      ["/opiniones", "Opiniones", "star"],
       ["/red", "Red de negocios", "link"],
     ],
   ],

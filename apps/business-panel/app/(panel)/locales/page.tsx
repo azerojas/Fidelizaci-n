@@ -17,7 +17,7 @@ import {
   useLoad,
 } from "@fidelizacion/ui";
 import { useRef, useState } from "react";
-import { api, type Branch, type ReviewLink, type Zone } from "@/lib/api";
+import { api, type Branch, type Zone } from "@/lib/api";
 import { useConfig } from "@/lib/config";
 import { usePanel } from "@/lib/panel";
 import { currentPlace, mapLink, parsePlace, type Place } from "@/lib/place";
@@ -128,98 +128,6 @@ function PlaceBox({
   );
 }
 
-function ReviewForm({ branch, onSaved }: { branch: Branch; onSaved: () => Promise<void> }) {
-  const { tell } = useFeedback();
-  const [url, setUrl] = useState("");
-  const { busy, error, run } = useAction();
-  const save = () =>
-    run(async () => {
-      await api.put(`/reviews/${branch.id}`, { url });
-      tell("Enlace guardado. Tus clientes ya ven «Puntúanos»");
-      await onSaved();
-    });
-  return (
-    <Form onSubmit={save}>
-      <Field
-        label="Enlace de Google"
-        hint="En tu Perfil de Empresa de Google, toca «Pedir reseñas» y copia el enlace. También sirve el de «Compartir» en Google Maps."
-        type="url"
-        placeholder="https://g.page/r/…/review"
-        autoComplete="off"
-        maxLength={1000}
-        required
-        value={url}
-        onChange={(event) => setUrl(event.target.value)}
-      />
-      <p className="soft">
-        Google no permite dar premios a cambio de reseñas ni pedirlas solo a los clientes contentos.
-      </p>
-      <Alert>{error}</Alert>
-      <Button type="submit" busy={busy}>
-        Guardar enlace
-      </Button>
-    </Form>
-  );
-}
-
-function ReviewBox({
-  branch,
-  link,
-  onSaved,
-}: {
-  branch: Branch;
-  link?: ReviewLink;
-  onSaved: () => Promise<void>;
-}) {
-  const { busy, error, run } = useAction();
-  const remove = () =>
-    run(async () => {
-      await api.remove(`/reviews/${branch.id}`);
-      await onSaved();
-    });
-  return (
-    <section className="box">
-      <Title icon="star">Estrellas en Google Maps</Title>
-      <p>
-        Quienes ya te compraron verán un botón «Puntúanos» que abre tu ficha de Google para dejar
-        sus estrellas.
-      </p>
-      {link && (
-        <div className="row">
-          <span className="tag ok">Activo</span>
-          <a href={link.url} target="_blank" rel="noopener noreferrer">
-            Probar el enlace
-          </a>
-        </div>
-      )}
-      <Alert>{error}</Alert>
-      <div className="row">
-        <Adder
-          label={link ? "Cambiar enlace" : "Poner mi enlace"}
-          title="Estrellas en Google Maps"
-          icon="star"
-          add={!link}
-        >
-          {(close) => (
-            <ReviewForm
-              branch={branch}
-              onSaved={async () => {
-                close();
-                await onSaved();
-              }}
-            />
-          )}
-        </Adder>
-        {link && (
-          <Button tone="text" disabled={busy} onClick={() => void remove()}>
-            Quitar enlace
-          </Button>
-        )}
-      </div>
-    </section>
-  );
-}
-
 function NewBranch({ onDone }: { onDone: (id: string) => Promise<void> }) {
   const [name, setName] = useState("");
   const key = useRef(newKey());
@@ -248,12 +156,11 @@ export default function Page() {
   const { customerUrl } = useConfig();
   const { business } = usePanel();
   const { data, error, reload } = useLoad(async () => {
-    const [branches, zones, reviews] = await Promise.all([
+    const [branches, zones] = await Promise.all([
       api.get<Branch[]>("/branches"),
       api.get<Zone[]>("/nearby"),
-      api.get<ReviewLink[]>("/reviews"),
     ]);
-    return { branches, zones, reviews };
+    return { branches, zones };
   });
   const [chosen, setChosen] = useState<string | null>(null);
   const { busy, error: problem, run } = useAction();
@@ -307,12 +214,6 @@ export default function Page() {
               key={branch.id}
               branch={branch}
               zone={data.zones.find((item) => item.branch_id === branch.id)}
-              onSaved={reload}
-            />
-            <ReviewBox
-              key={`${branch.id}-review`}
-              branch={branch}
-              link={data.reviews.find((item) => item.branch_id === branch.id)}
               onSaved={reload}
             />
             <section className="box">

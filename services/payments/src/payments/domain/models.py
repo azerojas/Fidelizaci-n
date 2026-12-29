@@ -49,3 +49,4 @@ class Intent:
     status: str
     expires_at: datetime
     booking_id: UUID | None = None
+    cash: bool = False
