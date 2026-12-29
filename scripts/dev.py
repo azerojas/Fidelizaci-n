@@ -45,6 +45,7 @@ RESULTS = {
 }
 ACCOUNT = ROOT / ".env.demo"
 CASHIER_PIN = "284913"
+TUNNELS = ("tunnel-customer", "tunnel-panel")
 
 
 def private_pem(key: Ed25519PrivateKey) -> str:
@@ -76,6 +77,15 @@ def read_env(path: Path) -> dict[str, str]:
         return {}
     lines = path.read_text(encoding="utf-8").splitlines()
     return dict(line.split("=", 1) for line in lines if "=" in line)
+
+
+def update(name: str, values: dict[str, str]) -> None:
+    path = ROOT / name
+    path.write_text(env(read_env(path) | values), encoding="utf-8", newline="\n")
+
+
+def panel_url() -> str:
+    return f"http://localhost:{read_env(ROOT / '.env').get('PANEL_PORT', '3001')}"
 
 
 def complete(name: str, values: dict[str, str]) -> None:
@@ -382,9 +392,83 @@ def account() -> None:
         write_once(ACCOUNT, env(values))
     saved = read_env(ACCOUNT)
     print(f"Cliente  http://localhost:3000  celular {saved['PHONE']}")
-    print(f"Dueño    http://localhost:3001/entrar  {saved['EMAIL']}  {saved['PASSWORD']}")
+    print(f"Dueño    {panel_url()}/entrar  {saved['EMAIL']}  {saved['PASSWORD']}")
     print(f"Caja     usuario {saved['CASHIER_USER']}  PIN {saved['CASHIER_PIN']}")
     print(f"QR       http://localhost:3000/n/{saved['BRANCH_CODE']}")
+
+
+def compose(*arguments: str) -> str:
+    command = ["docker", "compose", "--profile", "telefono", *arguments]
+    result = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8")  # noqa: S603
+    if result.returncode:
+        raise SystemExit(result.stderr)
+    return result.stdout + result.stderr
+
+
+def tunnel_url(service: str) -> str:
+    for _ in range(30):
+        logs = compose("logs", service, "--no-log-prefix")
+        found = re.findall(r"https://[a-z0-9]+(?:-[a-z0-9]+)+\.trycloudflare\.com", logs)
+        if found and "Registered tunnel connection" in logs:
+            return str(found[-1])
+        time.sleep(1)
+    compose("rm", "--stop", "--force", *TUNNELS)
+    raise SystemExit(
+        "Esta red no deja abrir el túnel: bloquea la salida al puerto 7844. "
+        "Usa la red de tu casa o comparte los datos del celular, y repite el comando"
+    )
+
+
+def set_origins(customer: str, extra: list[str]) -> None:
+    origins = ["http://localhost:3000", panel_url(), *extra]
+    update(".env.gateway", {"GATEWAY_ALLOWED_ORIGINS": json.dumps(origins)})
+    update(".env.web", {"CUSTOMER_URL": customer})
+
+
+def phone_on() -> None:
+    update(".env.identity", {"IDENTITY_SKIP_CODES": "false"})
+    update(".env.gateway", {"GATEWAY_CLIENT_IP_HEADER": "cf-connecting-ip"})
+    compose("up", "-d", "--no-deps", "--force-recreate", *TUNNELS)
+    customer, panel = tunnel_url(TUNNELS[0]), tunnel_url(TUNNELS[1])
+    set_origins(customer, [customer, panel])
+    compose("up", "-d", "--wait", "backend", "frontend")
+    print(f"Cliente  {customer}")
+    print(f"Negocio  {panel}/registro")
+    print("Cualquiera con estas direcciones puede abrirlas. Los códigos quedaron activados.")
+    print("Para cerrarlas: uv run python scripts/dev.py telefono --apagar")
+
+
+def phone_off() -> None:
+    compose("rm", "--stop", "--force", *TUNNELS)
+    set_origins("http://localhost:3000", [])
+    compose("up", "-d", "--wait", "backend", "frontend")
+    print("Direcciones públicas cerradas")
+
+
+def template() -> None:
+    saved = read_env(ROOT / ".env.identity")
+    names = ("IDENTITY_WHATSAPP_TOKEN", "IDENTITY_WHATSAPP_ACCOUNT_ID")
+    if missing := [name for name in names if not saved.get(name)]:
+        raise SystemExit(f"Falta en .env.identity: {', '.join(missing)}")
+    version = saved.get("IDENTITY_WHATSAPP_VERSION", "v27.0")
+    response = httpx.post(
+        f"https://graph.facebook.com/{version}/{saved[names[1]]}/message_templates",
+        headers={"Authorization": f"Bearer {saved[names[0]]}"},
+        json={
+            "name": saved.get("IDENTITY_WHATSAPP_TEMPLATE", "codigo_acceso"),
+            "language": saved.get("IDENTITY_WHATSAPP_LANGUAGE", "es"),
+            "category": "authentication",
+            "components": [
+                {"type": "body", "add_security_recommendation": True},
+                {"type": "footer", "code_expiration_minutes": 5},
+                {"type": "buttons", "buttons": [{"type": "otp", "otp_type": "copy_code"}]},
+            ],
+        },
+        timeout=20,
+    )
+    if response.is_error:
+        raise SystemExit(f"Meta respondió {response.status_code}: {response.text}")
+    print(f"Plantilla creada. Estado: {response.json().get('status')}")
 
 
 def saved_account() -> dict[str, str]:
@@ -471,7 +555,7 @@ def payment(amount: str, name: str) -> None:
         raise SystemExit(f"payments: {response.status_code} {response.text}")
     for result in response.json()["results"]:
         print(f"Pago de S/ {amount} de {name}: {RESULTS.get(result, result)}")
-    print("Míralo en http://localhost:3001/pagos")
+    print(f"Míralo en {panel_url()}/pagos")
 
 
 def customer_session(phone: str, branch_code: str) -> dict[str, Any]:
@@ -526,7 +610,7 @@ def crowd(total: int) -> None:
             break
         time.sleep(6.5)
     print(f"{total} clientes de prueba a menos de 300 metros durante 15 minutos")
-    print("Míralos en http://localhost:3001")
+    print(f"Míralos en {panel_url()}")
 
 
 def fill() -> None:
@@ -562,6 +646,7 @@ if __name__ == "__main__":
         "codigo": codes,
         "datos": fill,
         "limpiar": clean,
+        "plantilla": template,
     }.items():
         commands.add_parser(name).set_defaults(run=lambda _, action=action: action())
     pago = commands.add_parser("pago")
@@ -571,5 +656,8 @@ if __name__ == "__main__":
     cerca = commands.add_parser("cerca")
     cerca.add_argument("--clientes", type=int, default=5, choices=range(1, 9))
     cerca.set_defaults(run=lambda given: crowd(given.clientes))
+    telefono = commands.add_parser("telefono")
+    telefono.add_argument("--apagar", action="store_true")
+    telefono.set_defaults(run=lambda given: phone_off() if given.apagar else phone_on())
     options = parser.parse_args()
     options.run(options)

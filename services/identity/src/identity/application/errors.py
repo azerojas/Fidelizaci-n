@@ -24,3 +24,7 @@ class HumanCheckFailed(ApplicationError):
 
 class InvalidInvitation(ApplicationError):
     pass
+
+
+class DeliveryFailed(ApplicationError):
+    pass

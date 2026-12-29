@@ -31,8 +31,8 @@ def auth(session: dict[str, Any]) -> dict[str, str]:
 class Inbox:
     messages: list[tuple[str, str]] = field(default_factory=list)
 
-    async def send_sms(self, phone: str, text: str) -> None:
-        self.messages.append((phone, text))
+    async def send_code(self, phone: str, code: str) -> None:
+        self.messages.append((phone, f"Tu código es {code}."))
 
     async def send_email(self, address: str, subject: str, text: str) -> None:
         self.messages.append((address, text))

@@ -24,6 +24,7 @@
 - La auditoría no se copia todavía a almacenamiento con retención bloqueada.
 - La administración interna de la plataforma no existe; no debe hacerse con acceso directo a la base.
 - La exportación de datos del dueño (`POST /exports`) no está construida.
+- Al recuperar la contraseña, la respuesta tarda más si el correo existe, porque espera el envío.
 - Falta una prueba de intrusión externa.
 - El cliente puede falsear su ubicación para recibir una oferta cercana; el daño se limita a un aviso.
 - Quien conozca el correo de un dueño puede impedirle entrar 15 minutos con 5 intentos fallidos.

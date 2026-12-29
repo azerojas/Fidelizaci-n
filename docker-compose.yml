@@ -44,9 +44,20 @@ services:
     restart: unless-stopped
     env_file: .env.web
     ports:
-      - "127.0.0.1:3000-3001:3000-3001"
+      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${PANEL_PORT:-3001}:3001"
     depends_on:
       backend: { condition: service_healthy }
+
+  tunnel-customer: &tunnel
+    image: cloudflare/cloudflared:2026.12.2@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    profiles: [telefono]
+    restart: "no"
+    command: ["tunnel", "--no-autoupdate", "--url", "http://frontend:3000"]
+
+  tunnel-panel:
+    <<: *tunnel
+    command: ["tunnel", "--no-autoupdate", "--url", "http://frontend:3001"]
 
 volumes:
   db:

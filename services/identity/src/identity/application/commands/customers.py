@@ -13,7 +13,7 @@ from identity.domain.events import ConsentChanged, CustomerErased, CustomerRegis
 async def request_otp(scopes: Scopes, tools: Tools, phone: str) -> Challenge:
     async with scopes.auth() as store:
         challenge, code = await issue_code(store, tools, Purpose.CUSTOMER_OTP, payload=phone)
-    await tools.sender.send_sms(phone, f"Tu código es {code}. Vence en 5 minutos. No lo compartas.")
+    await tools.sender.send_code(phone, code)
     return challenge
 
 

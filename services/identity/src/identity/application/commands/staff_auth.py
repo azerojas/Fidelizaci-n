@@ -1,13 +1,14 @@
 import base64
 import json
 import secrets
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid7
 
 from identity.application.commands.challenges import decide, issue_code, payload_of, settle
 from identity.application.commands.sessions import Session, start_session
-from identity.application.errors import AuthenticationFailed, InvalidInvitation
+from identity.application.errors import AuthenticationFailed, DeliveryFailed, InvalidInvitation
 from identity.application.ports.store import Scopes, Store
 from identity.application.ports.tools import Tools
 from identity.domain.entities.models import (
@@ -308,9 +309,10 @@ async def request_password_reset(scopes: Scopes, tools: Tools, raw_email: str) -
         if not active:
             await store.consume_challenge(challenge.id)
     if active:
-        await tools.sender.send_email(
-            email, "Restablecer contraseña", f"Tu código es {code}. Vence en 15 minutos."
-        )
+        with suppress(DeliveryFailed):
+            await tools.sender.send_email(
+                email, "Restablecer contraseña", f"Tu código es {code}. Vence en 15 minutos."
+            )
     return challenge
 
 

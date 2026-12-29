@@ -21,7 +21,7 @@
 ## Qué falta para operar
 
 - NotiPagos, Culqi y las apps de cobro usan formatos sin confirmar; están apagados o vacíos.
-- No hay proveedor de SMS y correo: en local los mensajes salen por consola y en producción `identity` no arranca sin uno.
+- Los códigos salen por WhatsApp y correo si los configuras; sin eso van a la consola en local, y en producción `identity` no arranca. Terraform aún no carga esos datos. Ver `docs/runbooks/mensajes.md`.
 - Terraform está validado, pero nunca se aplicó. Ver `docs/runbooks/despliegue.md`.
 - La red de negocios está apagada fuera de local. Ver `docs/runbooks/red.md`.
 - El texto de privacidad es un borrador.
@@ -37,7 +37,7 @@ uv run python scripts/dev.py init
 docker compose up -d --build
 ```
 
-Son tres contenedores: `db`, `backend` (todos los servicios, sus publicadores, las tareas periódicas y las migraciones) y `frontend` (las dos webs). Tras cambiar código, repite `docker compose up -d --build`. Cada servicio usa dos procesos; con `BACKEND_WORKERS=1` en `.env` gasta menos memoria.
+Son tres contenedores: `db`, `backend` (todos los servicios, sus publicadores, las tareas periódicas y las migraciones) y `frontend` (las dos webs). Tras cambiar código, repite `docker compose up -d --build`. Si falla con `invalid file request`, la carpeta está en OneDrive: mueve el proyecto fuera. Cada servicio usa dos procesos; con `BACKEND_WORKERS=1` en `.env` gasta menos memoria.
 
 | Dirección | Qué es |
 |---|---|
@@ -46,6 +46,12 @@ Son tres contenedores: `db`, `backend` (todos los servicios, sus publicadores, l
 | http://localhost:8090 | Gateway |
 
 `uv run python scripts/dev.py cuenta` crea un negocio y un cliente con sellos, y muestra sus accesos. `uv run python scripts/dev.py codigo` muestra los códigos para entrar con ellos. Para entrar sin códigos en local, pon `IDENTITY_SKIP_CODES=true` en `.env.identity` y ejecuta `docker compose up -d backend`; apágalo antes de `npm run e2e`. Los demás códigos por SMS y correo aparecen en `docker compose logs backend`. `scripts/local_pubsub.py` reemplaza a Pub/Sub.
+
+### Probar en el teléfono
+
+`uv run python scripts/dev.py telefono` abre dos direcciones HTTPS temporales, una para el cliente y otra para el negocio, y activa los códigos. Cambian cada vez y dejan de funcionar al apagar el equipo. Ciérralas con `uv run python scripts/dev.py telefono --apagar`. Las redes de empresa suelen bloquear el túnel; usa la de tu casa o los datos del celular. Para recibir los códigos por WhatsApp y correo, sigue `docs/runbooks/mensajes.md`.
+
+Si el puerto 3001 está ocupado, pon `PANEL_PORT=3002` en `.env`.
 
 ### Simular pagos, clientes cerca y datos de muestra
 
