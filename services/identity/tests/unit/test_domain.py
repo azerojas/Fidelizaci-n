@@ -97,3 +97,14 @@ def test_index_is_separated_by_purpose() -> None:
     index = BlindIndex(b"k" * 32)
     assert index.digest("phone", "x") != index.digest("email", "x")
     assert index.matches("phone", "x", index.digest("phone", "x"))
+
+
+def test_password_only_compares_with_long_emails() -> None:
+    check_password("un-perro-verde-27", "e@ejemplo.pe")
+    check_password("un-perro-verde-27", "un@ejemplo.pe")
+
+
+@pytest.mark.parametrize("weak", ["password1234", "123456789012", "qwertyuiop12", "Contraseña123"])
+def test_common_passwords_are_weak(weak: str) -> None:
+    with pytest.raises(WeakPassword):
+        check_password(weak, "ana@ejemplo.pe")

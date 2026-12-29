@@ -1,8 +1,12 @@
 import asyncio
+import base64
+from io import BytesIO
 from typing import Any
 from uuid import UUID, uuid7
 
 import asyncpg
+import pytest
+from PIL import Image
 
 
 async def test_stamp_unlock_and_redeem(shop: Any, admin_db: asyncpg.Connection) -> None:
@@ -171,3 +175,112 @@ async def test_customer_sees_cards_from_several_shops(shop: Any, other_shop: Any
     response = await shop.client.get("/v1/me/cards", headers=shop.customer(customer))
     tenants = {UUID(card["tenant_id"]) for card in response.json()}
     assert tenants == {shop.tenant_id, other_shop.tenant_id}
+
+
+async def test_each_business_chooses_its_card_design(shop: Any) -> None:
+    customer = uuid7()
+    await shop.stamp(customer)
+    headers = shop.headers("admin")
+    url = f"/v1/programs/{shop.program_id}"
+
+    async def seen() -> Any:
+        cards = await shop.client.get("/v1/me/cards", headers=shop.customer(customer))
+        return cards.json()[0]["design"]
+
+    plain = {"icon": "rubro", "phrase": ""}
+    assert await seen() == {"shape": "chip", "color": "magenta", "finish": "holo"} | plain
+    body: dict[str, Any] = {
+        "name": "Cliente frecuente",
+        "rule": {"kind": "STAMPS", "max_earnings_per_day": 50},
+        "version": 1,
+    }
+    design = {"shape": "leaf", "color": "lime", "finish": "waves"}
+    design |= {"icon": "paw", "phrase": "Gracias por volver"}
+    changed = await shop.client.put(url, headers=headers, json=body | {"design": design})
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["design"] == design
+    assert await seen() == design
+    kept = await shop.client.put(url, headers=headers, json=body | {"version": 2})
+    assert kept.json()["design"] == design
+    for wrong in (
+        {"shape": "star"},
+        {"color": "red;}"},
+        {"finish": ""},
+        {"css": "x"},
+        {"icon": "x"},
+        {"phrase": "a" * 41},
+        {"phrase": "a\nb"},
+    ):
+        invalid = body | {"version": 3, "design": design | wrong}
+        assert (await shop.client.put(url, headers=headers, json=invalid)).status_code == 422
+    assert await seen() == design
+
+
+def picture(kind: str = "PNG", size: tuple[int, int] = (400, 100), **extra: Any) -> str:
+    output = BytesIO()
+    Image.new("RGB", size, "red").save(output, kind, **extra)
+    return base64.b64encode(output.getvalue()).decode()
+
+
+async def test_logo_is_cleaned_and_reaches_the_customer(shop: Any, other_shop: Any) -> None:
+    customer = uuid7()
+    await shop.stamp(customer)
+    headers = shop.headers("admin")
+
+    async def seen() -> Any:
+        cards = await shop.client.get("/v1/me/cards", headers=shop.customer(customer))
+        return cards.json()[0]["logo_id"]
+
+    assert await seen() is None
+    exif = Image.Exif()
+    exif[0x010E] = "dato-privado"
+    body = {"image": picture("JPEG", exif=exif)}
+    saved = await shop.client.put("/v1/card-logo", headers=headers, json=body)
+    assert saved.status_code == 200, saved.text
+    logo_id = saved.json()["logo_id"]
+    assert await seen() == logo_id
+    served = await shop.client.get(f"/v1/public/logos/{logo_id}")
+    assert served.headers["content-type"] == "image/webp"
+    assert "immutable" in served.headers["cache-control"]
+    assert b"dato-privado" not in served.content
+    assert Image.open(BytesIO(served.content)).size == (256, 256)
+    foreign = other_shop.headers("admin")
+    assert (await shop.client.get("/v1/card-logo", headers=foreign)).json() == {"logo_id": None}
+    await shop.client.delete("/v1/card-logo", headers=foreign)
+    again = await shop.client.put("/v1/card-logo", headers=headers, json={"image": picture()})
+    assert again.json()["logo_id"] != logo_id
+    assert (await shop.client.get(f"/v1/public/logos/{logo_id}")).status_code == 404
+    assert (await shop.client.delete("/v1/card-logo", headers=headers)).status_code == 204
+    assert await seen() is None
+
+
+@pytest.mark.parametrize(
+    "image",
+    [
+        base64.b64encode(b"<svg xmlns='http://www.w3.org/2000/svg'/>").decode(),
+        picture("GIF"),
+        picture(size=(2049, 1)),
+        picture()[:200],
+        "%%%",
+        "",
+    ],
+)
+async def test_bad_logos_are_rejected(shop: Any, image: str) -> None:
+    response = await shop.client.put(
+        "/v1/card-logo", headers=shop.headers("admin"), json={"image": image}
+    )
+    assert response.status_code == 422
+
+
+async def test_cashier_cannot_change_the_logo(shop: Any) -> None:
+    response = await shop.client.put(
+        "/v1/card-logo", headers=shop.headers("cashier"), json={"image": picture()}
+    )
+    assert response.status_code == 403
+
+
+async def test_owner_lists_rewards(shop: Any, other_shop: Any) -> None:
+    url = f"/v1/programs/{shop.program_id}/rewards"
+    found = await shop.client.get(url, headers=shop.headers("admin"))
+    assert len(found.json()) == 1
+    assert (await shop.client.get(url, headers=other_shop.headers("admin"))).status_code == 404

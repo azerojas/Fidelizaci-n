@@ -1,16 +1,10 @@
-import asyncio
 import base64
-import os
-import subprocess
-import sys
 from collections.abc import AsyncIterator, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid7
 
-import asyncpg
 import httpx
 import jwt
 import pytest
@@ -24,58 +18,18 @@ from loyalty_testing import (
     QR_PRIVATE,
     access_token,
 )
+from platform_fixtures import admin_db, client
+from platform_testing import Database, running_database
 from pydantic import SecretStr
 from service_kit.events import EventEnvelope
 
-SERVICE = Path(__file__).parents[1]
+__all__ = ["admin_db", "client"]
 ACCOUNT = "pubsub@test.iam.gserviceaccount.com"
-
-
-@dataclass(frozen=True)
-class Database:
-    host: str
-    port: int
-    admin_user: str
-    admin_password: str
-
-    def url(self, role: str) -> str:
-        return f"postgresql+asyncpg://loyalty_{role}:dev_{role}@{self.host}:{self.port}/db_loyalty"
-
-    async def admin(self, database: str = "db_loyalty") -> asyncpg.Connection:
-        return await asyncpg.connect(
-            host=self.host,
-            port=self.port,
-            user=self.admin_user,
-            password=self.admin_password,
-            database=database,
-        )
-
-
-async def bootstrap(database: Database) -> None:
-    connection = await database.admin("postgres")
-    try:
-        for statement in (SERVICE / "bootstrap.sql").read_text(encoding="utf-8").split(";"):
-            if statement.strip():
-                await connection.execute(statement)
-    finally:
-        await connection.close()
 
 
 @pytest.fixture(scope="session")
 def database() -> Iterator[Database]:
-    from testcontainers.community.postgres import PostgresContainer
-
-    with PostgresContainer("postgres:18-alpine", username="admin", password="admin") as server:
-        result = Database(
-            server.get_container_host_ip(), int(server.get_exposed_port(5432)), "admin", "admin"
-        )
-        asyncio.run(bootstrap(result))
-        subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
-            cwd=SERVICE,
-            env=os.environ | {"LOYALTY_MIGRATION_DATABASE_URL": result.url("owner")},
-            check=True,
-        )
+    with running_database("loyalty") as result:
         yield result
 
 
@@ -92,25 +46,12 @@ async def app(database: Database) -> AsyncIterator[FastAPI]:
         internal_audience="loyalty-internal",
         internal_service_account=ACCOUNT,
         internal_public_key=INTERNAL_PUBLIC,
-        internal_algorithm="EdDSA",
+        network_enabled=True,
+        network_database_url=SecretStr(database.url("network")),
     )
     application = create_app(settings)
     async with application.router.lifespan_context(application):
         yield application
-
-
-@pytest.fixture(scope="session")
-async def client(app: FastAPI) -> AsyncIterator[httpx.AsyncClient]:
-    transport = httpx.ASGITransport(app=app)
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as result:
-        yield result
-
-
-@pytest.fixture(scope="session")
-async def admin_db(database: Database) -> AsyncIterator[asyncpg.Connection]:
-    connection = await database.admin()
-    yield connection
-    await connection.close()
 
 
 @dataclass

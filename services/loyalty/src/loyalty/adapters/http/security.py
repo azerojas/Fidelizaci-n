@@ -1,23 +1,28 @@
-import asyncio
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from typing import Any
 
 from fastapi import Request
-from service_kit.auth import Role, TokenVerifier, bearer
-from service_kit.errors import Unauthorized
+from pydantic import BaseModel
+from service_kit.auth import MANAGERS, STAFF, Actor, Role, TokenVerifier
 from service_kit.guard import Guard
+from service_kit.idempotency import Ledger, body_hash, run_once
 from service_kit.ratelimit import RateLimiter
-from sqlalchemy.ext.asyncio import AsyncEngine
 
 from loyalty.application.ports.cards import CardReader
+from loyalty.application.ports.network import NetworkFactory
 from loyalty.application.ports.qr import QrTokens
 from loyalty.application.ports.unit_of_work import UnitOfWorkFactory
 
 PERMISSIONS: dict[str, frozenset[Role]] = {
-    "programs:read": frozenset({Role.OWNER, Role.ADMIN, Role.CASHIER}),
-    "programs:write": frozenset({Role.OWNER, Role.ADMIN}),
-    "debts:read": frozenset({Role.OWNER, Role.ADMIN}),
+    "programs:read": STAFF,
+    "programs:write": MANAGERS,
+    "logo:write": MANAGERS,
+    "debts:read": MANAGERS,
     "stamps:grant": frozenset({Role.CASHIER}),
     "redemptions:create": frozenset({Role.CASHIER}),
+    "network:manage": MANAGERS,
     "cards:own": frozenset({Role.CUSTOMER}),
 }
 
@@ -26,12 +31,12 @@ PERMISSIONS: dict[str, frozenset[Role]] = {
 class Services:
     uow: UnitOfWorkFactory
     cards: CardReader
+    network: NetworkFactory
     qr: QrTokens
     access: TokenVerifier
     internal: TokenVerifier
     internal_account: str
     limiter: RateLimiter
-    engine: AsyncEngine
 
 
 def services(request: Request) -> Services:
@@ -42,10 +47,15 @@ def services(request: Request) -> Services:
 guard = Guard(PERMISSIONS)
 
 
-async def internal_caller(request: Request) -> None:
-    current = services(request)
-    claims = await asyncio.to_thread(
-        current.internal.verify, bearer(request.headers.get("authorization"))
-    )
-    if claims.get("email") != current.internal_account or claims.get("email_verified") is not True:
-        raise Unauthorized("Credencial inválida")
+async def once[S: Ledger, T: BaseModel](
+    scope: AbstractAsyncContextManager[S],
+    actor: Actor,
+    route: str,
+    key: str,
+    body: BaseModel,
+    output: type[T],
+    operation: Callable[[S], Awaitable[object]],
+    extra: dict[str, Any] | None = None,
+) -> T:
+    digest = body_hash(body.model_dump(mode="json") | (extra or {}))
+    return await run_once(scope, actor.tenant, actor.id, route, key, digest, output, operation)

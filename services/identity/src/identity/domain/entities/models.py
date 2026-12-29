@@ -23,6 +23,7 @@ class Purpose(StrEnum):
     STAFF_INVITE = "STAFF_INVITE"
     MFA = "MFA"
     DEVICE_ENROLL = "DEVICE_ENROLL"
+    PASSWORD_RESET = "PASSWORD_RESET"
 
 
 @dataclass(frozen=True, slots=True)

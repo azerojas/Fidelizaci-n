@@ -2,6 +2,7 @@ from dataclasses import dataclass
 from enum import StrEnum
 from uuid import UUID
 
+from loyalty.domain.entities.design import CardDesign
 from loyalty.domain.policies.earning import EarningRule
 
 
@@ -18,6 +19,7 @@ class Program:
     rule: EarningRule
     status: ProgramStatus
     version: int
+    design: CardDesign
 
 
 @dataclass(frozen=True, slots=True)

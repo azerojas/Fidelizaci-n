@@ -8,11 +8,11 @@ COPY . .
 RUN uv sync --locked --no-dev --no-editable --package loyalty
 
 FROM python:3.14-slim@sha256:6d1ef73b35eb9aa9e2e268517bc82e2e8ec7a74dbac397b46c70b020331084d0
-RUN useradd --system --uid 10001 app
+RUN useradd --system --uid 10001 app && pip uninstall --yes --root-user-action=ignore pip
 WORKDIR /app
 COPY --from=build /app/.venv /app/.venv
 COPY services/loyalty/alembic.ini ./
 COPY services/loyalty/migrations ./migrations
 ENV PATH=/app/.venv/bin:$PATH PYTHONUNBUFFERED=1 PORT=8080
 USER 10001
-CMD ["sh", "-c", "exec uvicorn --factory loyalty.main:create_app --host 0.0.0.0 --port $PORT --no-server-header"]
+CMD ["sh", "-c", "exec uvicorn --factory loyalty.main:create_app --host 0.0.0.0 --port $PORT --no-server-header --timeout-keep-alive 75"]

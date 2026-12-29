@@ -78,6 +78,14 @@
         },
         "currency": {
           "const": "PEN"
+        },
+        "branch_id": {
+          "type": "string",
+          "format": "uuid"
+        },
+        "booking_id": {
+          "type": "string",
+          "format": "uuid"
         }
       }
     }

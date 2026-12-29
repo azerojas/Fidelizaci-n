@@ -1,49 +1,42 @@
-import json
 from functools import lru_cache
 from typing import Literal
 
-from pydantic import SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from service_kit.publisher import PublisherSettings
+from service_kit.settings import Environment, PrivateKey
 
 
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="IDENTITY_", env_file=".env", extra="ignore")
 
-    environment: Literal["local", "staging", "production"] = "production"
+    environment: Environment = "production"
     database_url: SecretStr
     auth_database_url: SecretStr
     customer_database_url: SecretStr
-    pool_size: int = 5
-    access_token_private_key: SecretStr
+    pool_size: int = Field(default=5, ge=1)
+    access_token_private_key: PrivateKey
     access_token_issuer: str = "identity"
     access_token_audience: str = "fidelizacion"
     field_keys: SecretStr
     index_key: SecretStr
     messaging_provider: Literal["console"] | None = None
     turnstile_secret: SecretStr | None = None
-    otp_daily_cap: int = 200
+    otp_daily_cap: int = Field(default=200, ge=1)
+    skip_codes: bool = False
     trust_client_ip_header: bool = False
     otlp_endpoint: str | None = None
-
-    @field_validator("access_token_private_key", mode="before")
-    @classmethod
-    def unescape(cls, value: str | SecretStr) -> str:
-        raw = value.get_secret_value() if isinstance(value, SecretStr) else value
-        return raw.replace("\\n", "\n")
 
     @model_validator(mode="after")
     def local_only_shortcuts(self) -> Settings:
         if self.environment != "local":
+            if self.skip_codes:
+                raise ValueError("Los códigos solo se pueden desactivar en local")
             if self.messaging_provider in (None, "console"):
                 raise ValueError("Falta configurar un proveedor real de SMS y correo")
             if self.turnstile_secret is None:
                 raise ValueError("Falta la clave de Turnstile")
         return self
-
-    def versioned_keys(self) -> dict[int, str]:
-        raw = json.loads(self.field_keys.get_secret_value())
-        return {int(version): key for version, key in raw.items()}
 
 
 class IdentityPublisherSettings(PublisherSettings):

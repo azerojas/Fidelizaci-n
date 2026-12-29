@@ -6,7 +6,9 @@ from uuid import uuid7
 import asyncpg
 import httpx
 from jsonschema import Draft202012Validator, FormatChecker
+from loyalty.maintenance import PURGE
 from loyalty.reconcile import find_mismatches
+from platform_testing import assert_retention
 from service_kit.db import make_engine
 from service_kit.messaging import PubSubPublisher, outbox_age_seconds, publish_pending
 
@@ -86,3 +88,9 @@ async def test_reconcile_detects_a_difference(
     finally:
         await admin_db.execute(change, customer, -5)
         await engine.dispose()
+
+
+async def test_cleanup_removes_only_what_expired(
+    database: Any, admin_db: asyncpg.Connection
+) -> None:
+    await assert_retention(admin_db, database.url("worker"), PURGE)

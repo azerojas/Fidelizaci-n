@@ -2,17 +2,21 @@
 name = "fidelizacion"
 version = "0.1.0"
 requires-python = ">=3.14"
-dependencies = ["identity", "loyalty", "service-kit"]
+dependencies = ["booking", "engagement", "gateway", "identity", "loyalty", "payments", "service-kit"]
 
 [tool.uv]
 package = false
 
 [tool.uv.workspace]
-members = ["packages/service-kit", "services/identity", "services/loyalty"]
+members = ["packages/service-kit", "services/*"]
 
 [tool.uv.sources]
+booking = { workspace = true }
+engagement = { workspace = true }
+gateway = { workspace = true }
 identity = { workspace = true }
 loyalty = { workspace = true }
+payments = { workspace = true }
 service-kit = { workspace = true }
 
 [dependency-groups]
@@ -30,7 +34,7 @@ dev = [
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
-pythonpath = ["services/loyalty/tests", "services/identity/tests"]
+pythonpath = ["tests/support", "services/loyalty/tests", "services/identity/tests", "services/payments/tests", "services/booking/tests", "services/engagement/tests", "services/gateway-bff/tests"]
 testpaths = ["services", "packages"]
 addopts = "--import-mode=importlib"
 
@@ -51,3 +55,7 @@ ignore = ["B008", "S311", "S608", "RUF001"]
 strict = true
 plugins = ["pydantic.mypy"]
 python_version = "3.14"
+
+[[tool.mypy.overrides]]
+module = "pywebpush"
+ignore_missing_imports = true

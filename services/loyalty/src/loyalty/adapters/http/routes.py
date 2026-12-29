@@ -1,27 +1,23 @@
-import base64
-import binascii
-from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+import asyncio
+from functools import partial
+from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Response
 from opentelemetry import metrics
-from pydantic import BaseModel, ValidationError
 from service_kit.auth import Actor
-from service_kit.context import set_correlation_id
-from service_kit.errors import Unprocessable
-from service_kit.events import EventEnvelope
-from sqlalchemy import text
+from service_kit.platform import IdempotencyKey, event_router
 
+from loyalty.adapters.external.images import clean_logo
 from loyalty.adapters.http.schemas import (
     CardOutput,
     DebtOutput,
-    EventResult,
+    LogoInput,
+    LogoOutput,
     ManualStampInput,
     ProgramInput,
     ProgramOutput,
     ProgramUpdate,
-    PushEnvelope,
     RedemptionInput,
     RedemptionOutput,
     RedemptionTokenInput,
@@ -30,45 +26,27 @@ from loyalty.adapters.http.schemas import (
     StampOutput,
     TokenOutput,
 )
-from loyalty.adapters.http.security import Services, guard, internal_caller, services
+from loyalty.adapters.http.security import Services, guard, once, services
 from loyalty.adapters.messaging.consumer import handle_event
 from loyalty.adapters.persistence.rules import dump_rule
 from loyalty.application.commands.grant import ManualStamp, grant_manual
-from loyalty.application.commands.programs import add_reward, create_program, update_program
+from loyalty.application.commands.programs import (
+    add_reward,
+    create_program,
+    remove_logo,
+    set_logo,
+    update_program,
+)
 from loyalty.application.commands.redeem import RedeemReward, redeem_reward
+from loyalty.application.errors import DebtNotFound, LogoNotFound, ProgramNotFound
 from loyalty.application.ports.unit_of_work import LoyaltyUnitOfWork
 from loyalty.application.queries.redemption_token import issue_redemption_token
 from loyalty.domain.entities.program import Program
 
 router = APIRouter(prefix="/v1")
-internal = APIRouter(prefix="/internal", dependencies=[Depends(internal_caller)])
-health = APIRouter(prefix="/health", include_in_schema=False)
 
 Deps = Annotated[Services, Depends(services)]
-IdempotencyKey = Annotated[
-    str, Header(alias="Idempotency-Key", min_length=8, max_length=128, pattern="^[A-Za-z0-9_-]+$")
-]
 manual_stamps = metrics.get_meter("loyalty").create_counter("loyalty.stamps.manual")
-
-
-async def once[T: BaseModel](
-    deps: Services,
-    actor: Actor,
-    route: str,
-    key: str,
-    body: BaseModel,
-    output: type[T],
-    operation: Callable[[LoyaltyUnitOfWork], Awaitable[T]],
-    scope: dict[str, Any] | None = None,
-) -> T:
-    async with deps.uow(actor.tenant) as uow:
-        request = body.model_dump(mode="json") | (scope or {})
-        stored = await uow.replay(actor.id, route, key, request)
-        if stored is not None:
-            return output.model_validate(stored)
-        result = await operation(uow)
-        await uow.remember(actor.id, route, key, result.model_dump(mode="json"))
-        return result
 
 
 def show(program: Program) -> ProgramOutput:
@@ -93,7 +71,9 @@ async def post_program(
     async def operation(uow: LoyaltyUnitOfWork) -> ProgramOutput:
         return show(await create_program(uow, actor.id, body.to_data()))
 
-    return await once(deps, actor, "POST /programs", key, body, ProgramOutput, operation)
+    return await once(
+        deps.uow(actor.tenant), actor, "POST /programs", key, body, ProgramOutput, operation
+    )
 
 
 @router.put("/programs/{program_id}")
@@ -105,6 +85,53 @@ async def put_program(
 ) -> ProgramOutput:
     async with deps.uow(actor.tenant) as uow:
         return show(await update_program(uow, actor.id, program_id, body.version, body.to_data()))
+
+
+@router.get("/programs/{program_id}/rewards")
+async def list_rewards(
+    program_id: UUID, deps: Deps, actor: Annotated[Actor, Depends(guard("programs:read", 60))]
+) -> list[RewardOutput]:
+    async with deps.uow(actor.tenant) as uow:
+        if program_id not in {program.id for program in await uow.programs()}:
+            raise ProgramNotFound
+        return [RewardOutput.model_validate(item) for item in await uow.rewards(program_id)]
+
+
+@router.get("/card-logo")
+async def get_logo(
+    deps: Deps, actor: Annotated[Actor, Depends(guard("programs:read", 60))]
+) -> LogoOutput:
+    async with deps.uow(actor.tenant) as uow:
+        return LogoOutput(logo_id=await uow.logo_id())
+
+
+@router.put("/card-logo")
+async def put_logo(
+    body: LogoInput, deps: Deps, actor: Annotated[Actor, Depends(guard("logo:write", 10))]
+) -> LogoOutput:
+    content = await asyncio.to_thread(clean_logo, body.image)
+    async with deps.uow(actor.tenant) as uow:
+        return LogoOutput(logo_id=await set_logo(uow, actor.id, content))
+
+
+@router.delete("/card-logo", status_code=204)
+async def delete_logo(
+    deps: Deps, actor: Annotated[Actor, Depends(guard("logo:write", 10))]
+) -> None:
+    async with deps.uow(actor.tenant) as uow:
+        await remove_logo(uow, actor.id)
+
+
+@router.get("/public/logos/{logo_id}", response_class=Response)
+async def public_logo(logo_id: UUID, deps: Deps) -> Response:
+    content = await deps.cards.logo(logo_id)
+    if content is None:
+        raise LogoNotFound
+    headers = {
+        "Cache-Control": "public, max-age=31536000, immutable",
+        "X-Content-Type-Options": "nosniff",
+    }
+    return Response(content, media_type="image/webp", headers=headers)
 
 
 @router.post("/programs/{program_id}/rewards", status_code=201)
@@ -121,7 +148,7 @@ async def post_reward(
         )
 
     return await once(
-        deps,
+        deps.uow(actor.tenant),
         actor,
         "POST /rewards",
         key,
@@ -157,7 +184,9 @@ async def post_manual_stamp(
             account_id=result.account.id, units=result.units, balance=result.account.balance
         )
 
-    return await once(deps, actor, "POST /stamps/manual", key, body, StampOutput, operation)
+    return await once(
+        deps.uow(actor.tenant), actor, "POST /stamps/manual", key, body, StampOutput, operation
+    )
 
 
 @router.post("/redemptions", status_code=201)
@@ -181,7 +210,9 @@ async def post_redemption(
             )
         )
 
-    return await once(deps, actor, "POST /redemptions", key, body, RedemptionOutput, operation)
+    return await once(
+        deps.uow(actor.tenant), actor, "POST /redemptions", key, body, RedemptionOutput, operation
+    )
 
 
 @router.get("/debts")
@@ -190,6 +221,16 @@ async def list_debts(
 ) -> list[DebtOutput]:
     async with deps.uow(actor.tenant) as uow:
         return [DebtOutput.model_validate(debt) for debt in await uow.open_debts(100)]
+
+
+@router.post("/debts/{debt_id}/resolve", status_code=204)
+async def resolve_debt(
+    debt_id: UUID, deps: Deps, actor: Annotated[Actor, Depends(guard("debts:read", 30))]
+) -> None:
+    async with deps.uow(actor.tenant) as uow:
+        if not await uow.resolve_debt(debt_id):
+            raise DebtNotFound
+        await uow.audit(actor.id, "debt.resolve", debt_id, {})
 
 
 @router.get("/me/cards")
@@ -217,25 +258,4 @@ async def my_redemption_token(
     return TokenOutput(token=token, expires_at=expires_at)
 
 
-@internal.post("/events")
-async def receive_event(body: PushEnvelope, deps: Deps) -> EventResult:
-    try:
-        event = EventEnvelope.model_validate_json(
-            base64.b64decode(body.message.data, validate=True)
-        )
-        set_correlation_id(event.correlation_id)
-        return EventResult(outcome=await handle_event(deps.uow, event))
-    except (binascii.Error, ValidationError, ValueError) as exc:
-        raise Unprocessable("Evento inválido") from exc
-
-
-@health.get("/live")
-async def live() -> dict[str, str]:
-    return {"status": "ok"}
-
-
-@health.get("/ready")
-async def ready(deps: Deps) -> dict[str, str]:
-    async with deps.engine.connect() as connection:
-        await connection.execute(text("SELECT 1"))
-    return {"status": "ok"}
+internal = event_router(lambda request: partial(handle_event, services(request).uow))

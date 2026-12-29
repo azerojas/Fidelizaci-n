@@ -5,6 +5,7 @@ from typing import Any
 from uuid import UUID
 
 import jwt
+from cryptography.hazmat.primitives.serialization import load_pem_public_key
 
 from service_kit.errors import Unauthorized
 
@@ -16,6 +17,10 @@ class Role(StrEnum):
     ADMIN = "admin"
     CASHIER = "cashier"
     CUSTOMER = "customer"
+
+
+MANAGERS = frozenset({Role.OWNER, Role.ADMIN})
+STAFF = MANAGERS | {Role.CASHIER}
 
 
 @dataclass(frozen=True, slots=True)
@@ -56,7 +61,8 @@ class TokenVerifier:
 
 
 def static_key(public_pem: str) -> KeyResolver:
-    return lambda _: public_pem
+    key = load_pem_public_key(public_pem.encode())
+    return lambda _: key
 
 
 def jwks_key(url: str) -> KeyResolver:

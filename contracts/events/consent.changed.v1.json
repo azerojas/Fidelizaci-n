@@ -69,7 +69,10 @@
           "format": "uuid"
         },
         "purpose": {
-          "const": "MARKETING"
+          "enum": [
+            "MARKETING",
+            "LOCATION"
+          ]
         },
         "granted": {
           "type": "boolean"

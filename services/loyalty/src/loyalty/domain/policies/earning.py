@@ -14,6 +14,7 @@ class ProgramKind(StrEnum):
 class EarningRule:
     min_amount_cents: int = 0
     max_earnings_per_day: int = 1
+    expires_after_days: int | None = None
 
     @property
     def kind(self) -> ProgramKind:

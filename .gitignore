@@ -10,3 +10,13 @@ __pycache__/
 node_modules/
 .terraform/
 *.tfstate*
+.next/
+next-env.d.ts
+*.tsbuildinfo
+test-results/
+playwright-report/
+apps/payment-listener-android/**/build/
+.gradle/
+*.apk
+*.jks
+*.keystore

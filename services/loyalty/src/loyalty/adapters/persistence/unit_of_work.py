@@ -1,39 +1,48 @@
 import json
-from collections.abc import AsyncIterator
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import asdict
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid7
 
-from service_kit.context import current_correlation_id
-from service_kit.db import scoped_transaction
-from service_kit.events import EventEnvelope
-from service_kit.idempotency import begin_idempotent, body_hash, finish_idempotent
-from service_kit.messaging import append_outbox, claim_inbox
-from sqlalchemy import CursorResult, Row, text
+from service_kit.messaging import claim_inbox
+from service_kit.repository import tenant_scope
+from sqlalchemy import Row
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from loyalty.adapters.persistence.rules import dump_rule, load_rule
+from loyalty.adapters.persistence.session import LoyaltySession
 from loyalty.application.errors import ActiveProgramExists
 from loyalty.application.ports.unit_of_work import (
     Debt,
-    LoyaltyUnitOfWork,
     Movement,
     UnitOfWorkFactory,
 )
 from loyalty.domain.entities.account import Account
+from loyalty.domain.entities.design import CardColor, CardDesign, CardFinish, CardIcon, CardShape
 from loyalty.domain.entities.program import Program, ProgramStatus, Reward
 from loyalty.domain.events import EVENT_TYPES, DomainEvent
+from loyalty.domain.policies.expiry import Entry
 
-TOPIC = "loyalty-events"
-PROGRAM = "SELECT id, tenant_id, name, kind, rule, status, version FROM program"
+PROGRAM = (
+    "SELECT id, tenant_id, name, kind, rule, status, version,"
+    " card_shape, card_color, card_finish, card_icon, card_phrase FROM program"
+)
 ACCOUNT = (
     "SELECT id, tenant_id, customer_id, program_id, balance, version"
     " FROM loyalty_account WHERE tenant_id = :tenant_id"
 )
 REWARD = "SELECT id, program_id, name, cost FROM reward WHERE tenant_id = :tenant_id AND active"
+
+
+def load_design(row: Row[Any]) -> CardDesign:
+    return CardDesign(
+        CardShape(row.card_shape),
+        CardColor(row.card_color),
+        CardFinish(row.card_finish),
+        CardIcon(row.card_icon),
+        row.card_phrase,
+    )
 
 
 def _program(row: Row[Any]) -> Program:
@@ -44,6 +53,7 @@ def _program(row: Row[Any]) -> Program:
         load_rule(row.kind, row.rule),
         ProgramStatus(row.status),
         row.version,
+        load_design(row),
     )
 
 
@@ -55,43 +65,12 @@ def _reward(row: Row[Any]) -> Reward:
     return Reward(row.id, row.program_id, row.name, row.cost)
 
 
-class SqlLoyaltyUnitOfWork:
-    def __init__(self, connection: AsyncConnection, tenant_id: UUID) -> None:
-        self._connection = connection
-        self.tenant_id = tenant_id
-
-    async def _run(self, sql: str, **params: Any) -> CursorResult[Any]:
-        return await self._connection.execute(text(sql), {"tenant_id": self.tenant_id} | params)
-
+class SqlLoyaltyUnitOfWork(LoyaltySession):
     async def lock_source(self, source_type: str, source_id: UUID) -> None:
-        await self._connection.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:name, 0))"),
-            {"name": f"{self.tenant_id}:{source_type}:{source_id}"},
-        )
+        await self.lock(f"{source_type}:{source_id}")
 
     async def claim_event(self, consumer: str, event_id: UUID) -> bool:
         return await claim_inbox(self._connection, consumer, event_id)
-
-    async def consume_token(self, jti: UUID, expires_at: datetime) -> bool:
-        result = await self._run(
-            "INSERT INTO used_token (jti, tenant_id, expires_at)"
-            " VALUES (:jti, :tenant_id, :expires_at) ON CONFLICT DO NOTHING",
-            jti=jti,
-            expires_at=expires_at,
-        )
-        return result.rowcount == 1
-
-    async def replay(
-        self, actor_id: UUID, route: str, key: str, body: dict[str, Any]
-    ) -> dict[str, Any] | None:
-        return await begin_idempotent(
-            self._connection, self.tenant_id, actor_id, route, key, body_hash(body)
-        )
-
-    async def remember(
-        self, actor_id: UUID, route: str, key: str, response: dict[str, Any]
-    ) -> None:
-        await finish_idempotent(self._connection, self.tenant_id, actor_id, route, key, response)
 
     async def active_program(self) -> Program | None:
         row = (
@@ -123,6 +102,11 @@ class SqlLoyaltyUnitOfWork:
                 rule=json.dumps(dump_rule(program.rule)),
                 status=program.status,
                 version=program.version,
+                shape=program.design.shape,
+                color=program.design.color,
+                finish=program.design.finish,
+                icon=program.design.icon,
+                phrase=program.design.phrase,
             )
         except IntegrityError as exc:
             if "program_one_active_uq" in str(exc.orig):
@@ -131,17 +115,37 @@ class SqlLoyaltyUnitOfWork:
 
     async def add_program(self, program: Program) -> None:
         await self._write_program(
-            "INSERT INTO program (id, tenant_id, name, kind, rule, status, version) VALUES"
-            " (:id, :tenant_id, :name, :kind, CAST(:rule AS jsonb), :status, :version)",
+            "INSERT INTO program (id, tenant_id, name, kind, rule, status, version,"
+            " card_shape, card_color, card_finish, card_icon, card_phrase) VALUES"
+            " (:id, :tenant_id, :name, :kind, CAST(:rule AS jsonb), :status, :version,"
+            " :shape, :color, :finish, :icon, :phrase)",
             program,
         )
 
     async def save_program(self, program: Program) -> None:
         await self._write_program(
             "UPDATE program SET name = :name, kind = :kind, rule = CAST(:rule AS jsonb),"
-            " status = :status, version = :version WHERE tenant_id = :tenant_id AND id = :id",
+            " status = :status, version = :version, card_shape = :shape, card_color = :color,"
+            " card_finish = :finish, card_icon = :icon, card_phrase = :phrase"
+            " WHERE tenant_id = :tenant_id AND id = :id",
             program,
         )
+
+    async def logo_id(self) -> UUID | None:
+        row = (await self._run("SELECT id FROM card_logo WHERE tenant_id = :tenant_id")).first()
+        return row.id if row else None
+
+    async def save_logo(self, logo_id: UUID, content: bytes) -> None:
+        await self._run(
+            "INSERT INTO card_logo (tenant_id, id, content) VALUES (:tenant_id, :id, :content)"
+            " ON CONFLICT (tenant_id) DO UPDATE SET id = excluded.id, content = excluded.content,"
+            " created_at = now()",
+            id=logo_id,
+            content=content,
+        )
+
+    async def delete_logo(self) -> None:
+        await self._run("DELETE FROM card_logo WHERE tenant_id = :tenant_id")
 
     async def add_reward(self, reward: Reward) -> None:
         await self._run(
@@ -268,6 +272,22 @@ class SqlLoyaltyUnitOfWork:
         )
         return [Debt(**row._mapping) for row in rows]
 
+    async def resolve_debt(self, debt_id: UUID) -> bool:
+        result = await self._run(
+            "UPDATE loyalty_debt SET status = 'RESOLVED' WHERE tenant_id = :tenant_id"
+            " AND id = :id AND status = 'OPEN'",
+            id=debt_id,
+        )
+        return result.rowcount == 1
+
+    async def entries(self, account_id: UUID) -> list[Entry]:
+        rows = await self._run(
+            "SELECT kind, delta, source_id, created_at FROM loyalty_ledger"
+            " WHERE tenant_id = :tenant_id AND account_id = :account ORDER BY created_at, id",
+            account=account_id,
+        )
+        return [Entry(**row._mapping) for row in rows]
+
     async def add_redemption(
         self,
         redemption_id: UUID,
@@ -288,46 +308,18 @@ class SqlLoyaltyUnitOfWork:
             branch_id=branch_id,
         )
 
-    async def audit(
-        self, actor_id: UUID, action: str, object_id: UUID, details: dict[str, Any]
-    ) -> None:
-        await self._run(
-            "INSERT INTO audit_log (id, tenant_id, actor_id, action, object_id, details,"
-            " correlation_id) VALUES (:id, :tenant_id, :actor_id, :action, :object_id,"
-            " CAST(:details AS jsonb), :correlation_id)",
-            id=uuid7(),
-            actor_id=actor_id,
-            action=action,
-            object_id=object_id,
-            details=json.dumps(details),
-            correlation_id=current_correlation_id(),
-        )
-
     async def emit(
         self, account: Account, event: DomainEvent, causation_id: UUID | None = None
     ) -> None:
-        await append_outbox(
-            self._connection,
-            TOPIC,
-            EventEnvelope(
-                type=EVENT_TYPES[type(event)],
-                tenant_id=self.tenant_id,
-                aggregate_id=account.id,
-                aggregate_version=account.version,
-                correlation_id=current_correlation_id(),
-                causation_id=causation_id,
-                data=asdict(event),
-            ),
+        await self._publish(
+            self.tenant_id,
+            EVENT_TYPES[type(event)],
+            account.id,
+            account.version,
+            asdict(event),
+            causation_id,
         )
 
 
 def unit_of_work_factory(engine: AsyncEngine) -> UnitOfWorkFactory:
-    @asynccontextmanager
-    async def open_unit(tenant_id: UUID) -> AsyncIterator[LoyaltyUnitOfWork]:
-        async with scoped_transaction(engine, "app.tenant_id", tenant_id) as connection:
-            yield SqlLoyaltyUnitOfWork(connection, tenant_id)
-
-    def factory(tenant_id: UUID) -> AbstractAsyncContextManager[LoyaltyUnitOfWork]:
-        return open_unit(tenant_id)
-
-    return factory
+    return tenant_scope(SqlLoyaltyUnitOfWork, engine)

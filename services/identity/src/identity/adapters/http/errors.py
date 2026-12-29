@@ -1,10 +1,9 @@
-from fastapi import FastAPI, Request, Response
-from service_kit.errors import problem
+from service_kit.platform import ErrorMap
 
 from identity.application import errors as application
 from identity.domain import errors as domain
 
-MAPPING: dict[type[Exception], tuple[int, str, str]] = {
+ERRORS: ErrorMap = {
     application.AuthenticationFailed: (
         401,
         "authentication_failed",
@@ -19,11 +18,3 @@ MAPPING: dict[type[Exception], tuple[int, str, str]] = {
     domain.WeakPassword: (422, "weak_password", "Usa al menos 12 caracteres difíciles de adivinar"),
     domain.WeakPin: (422, "weak_pin", "Usa un PIN de 6 dígitos sin secuencias"),
 }
-
-
-def install_domain_errors(app: FastAPI) -> None:
-    async def handle(_: Request, exc: Exception) -> Response:
-        return problem(*MAPPING[type(exc)])
-
-    for error in MAPPING:
-        app.add_exception_handler(error, handle)

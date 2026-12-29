@@ -5,11 +5,13 @@ from typing import Any
 import asyncpg
 import httpx
 from identity.adapters.external.human_check import TurnstileCheck
-from identity.cleanup import purge
+from identity.cleanup import STATEMENTS
 from identity_testing import auth, random_phone
 from jsonschema import Draft202012Validator, FormatChecker
+from platform_testing import assert_retention
 from service_kit.db import make_engine
 from service_kit.messaging import PubSubPublisher, publish_pending
+from service_kit.retention import purge_in_batches
 
 CONTRACTS = Path(__file__).parents[4] / "contracts" / "events"
 
@@ -61,7 +63,7 @@ async def test_cleanup_keeps_live_sessions(
         otp["challenge_id"],
     )
     engine = make_engine(database.url("auth"), 1)
-    assert await purge(engine) == 1
+    assert await purge_in_batches(engine, STATEMENTS) == 1
     await engine.dispose()
     await api.ok("/auth/refresh", {"refresh_token": shop.owner["refresh_token"]})
 
@@ -82,3 +84,9 @@ async def test_turnstile_fails_closed() -> None:
             False,
             False,
         ]
+
+
+async def test_cleanup_removes_only_what_expired(
+    database: Any, admin_db: asyncpg.Connection
+) -> None:
+    await assert_retention(admin_db, database.url("auth"), STATEMENTS)

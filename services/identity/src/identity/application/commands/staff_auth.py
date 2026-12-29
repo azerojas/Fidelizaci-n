@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid7
 
-from identity.application.commands.challenges import issue_code, payload_of, settle
+from identity.application.commands.challenges import decide, issue_code, payload_of, settle
 from identity.application.commands.sessions import Session, start_session
 from identity.application.errors import AuthenticationFailed, InvalidInvitation
 from identity.application.ports.store import Scopes, Store
@@ -78,43 +78,53 @@ async def request_signup(
     return challenge
 
 
+async def _open_business(
+    store: Store, tools: Tools, data: dict[str, str], email_hmac: bytes, password: str
+) -> MfaStep:
+    tenant = Tenant(uuid7(), data["business"], data["category"])
+    staff_id = uuid7()
+    member = StaffMember(
+        staff_id,
+        tenant.id,
+        None,
+        Role.OWNER,
+        data["owner"],
+        StaffStatus.PENDING,
+        None,
+        tools.cipher.seal("staff", "email_enc", staff_id, data["email"]),
+    )
+    await store.add_tenant(tenant)
+    await store.add_branch(Branch(uuid7(), tenant.id, "Principal", secrets.token_hex(8)))
+    await store.add_staff(member, email_hmac, None, await tools.hasher.hash(password))
+    await store.emit_tenant(tenant.id, TenantCreated(tenant.category))
+    await store.audit(staff_id, "tenant.create", tenant.id, tenant.id)
+    return await _mfa_step(store, tools, member, enroll=True)
+
+
+async def _finish_signup(
+    store: Store, tools: Tools, challenge_id: UUID, code: str, password: str
+) -> MfaStep | None:
+    challenge = await store.lock_challenge(challenge_id, Purpose.SIGNUP)
+    if challenge is None:
+        return None
+    data = json.loads(payload_of(tools, challenge))
+    check_password(password, data["email"])
+    if not await settle(store, tools, challenge, code):
+        return None
+    email_hmac = tools.index.digest("email", data["email"])
+    if await store.email_exists(email_hmac):
+        return None
+    return await _open_business(store, tools, data, email_hmac, password)
+
+
 async def complete_signup(
     scopes: Scopes, tools: Tools, challenge_id: UUID, code: str, password: str
 ) -> MfaStep:
-    step = None
-    async with scopes.auth() as store:
-        challenge = await store.lock_challenge(challenge_id, Purpose.SIGNUP)
-        if challenge is not None:
-            data = json.loads(payload_of(tools, challenge))
-            check_password(password, data["email"])
-            if await settle(store, tools, challenge, code):
-                email_hmac = tools.index.digest("email", data["email"])
-                if not await store.email_exists(email_hmac):
-                    tenant = Tenant(uuid7(), data["business"], data["category"])
-                    staff_id = uuid7()
-                    member = StaffMember(
-                        staff_id,
-                        tenant.id,
-                        None,
-                        Role.OWNER,
-                        data["owner"],
-                        StaffStatus.PENDING,
-                        None,
-                        tools.cipher.seal("staff", "email_enc", staff_id, data["email"]),
-                    )
-                    await store.add_tenant(tenant)
-                    await store.add_branch(
-                        Branch(uuid7(), tenant.id, "Principal", secrets.token_hex(8))
-                    )
-                    await store.add_staff(
-                        member, email_hmac, None, await tools.hasher.hash(password)
-                    )
-                    await store.emit_tenant(tenant.id, TenantCreated(tenant.category))
-                    await store.audit(staff_id, "tenant.create", tenant.id, tenant.id)
-                    step = await _mfa_step(store, tools, member, enroll=True)
-    if step is None:
-        raise AuthenticationFailed
-    return step
+    return await decide(
+        scopes,
+        AuthenticationFailed,
+        lambda store: _finish_signup(store, tools, challenge_id, code, password),
+    )
 
 
 async def login(scopes: Scopes, tools: Tools, raw_email: str, password: str) -> MfaStep:
@@ -130,50 +140,67 @@ async def login(scopes: Scopes, tools: Tools, raw_email: str, password: str) -> 
         )
 
 
+async def _subject(
+    store: Store, challenge_id: UUID, purpose: Purpose
+) -> tuple[Challenge, Credentials] | None:
+    challenge = await store.lock_challenge(challenge_id, purpose)
+    if challenge is None or challenge.subject_id is None:
+        return None
+    found = await store.credentials(challenge.subject_id)
+    return (challenge, found) if found else None
+
+
+async def _check_totp(store: Store, tools: Tools, challenge_id: UUID, code: str) -> Session | None:
+    match = await _subject(store, challenge_id, Purpose.MFA)
+    if match is None:
+        return None
+    challenge, found = match
+    member, sealed = found.staff, found.totp_enc
+    if sealed is None:
+        return None
+    secret = tools.cipher.open("staff", "totp_enc", member.id, sealed)
+    step = matching_step(secret, code, datetime.now(UTC), found.totp_last_step)
+    if tools.skip_codes and step is None:
+        step = found.totp_last_step
+    if step is None or member.status is StaffStatus.DISABLED:
+        await store.fail_challenge(challenge.id)
+        return None
+    await store.consume_challenge(challenge.id)
+    await store.activate(member.id, step)
+    return await start_session(store, tools, member.id, member.role, member.tenant_id)
+
+
 async def verify_totp(scopes: Scopes, tools: Tools, challenge_id: UUID, code: str) -> Session:
-    session = None
-    async with scopes.auth() as store:
-        challenge = await store.lock_challenge(challenge_id, Purpose.MFA)
-        found = None
-        if challenge is not None and challenge.subject_id is not None:
-            found = await store.credentials(challenge.subject_id)
-        if challenge is not None and found is not None and found.totp_enc is not None:
-            member = found.staff
-            secret = tools.cipher.open("staff", "totp_enc", member.id, found.totp_enc)
-            step = matching_step(secret, code, datetime.now(UTC), found.totp_last_step)
-            if step is None or member.status is StaffStatus.DISABLED:
-                await store.fail_challenge(challenge.id)
-            else:
-                await store.consume_challenge(challenge.id)
-                await store.activate(member.id, step)
-                session = await start_session(
-                    store, tools, member.id, member.role, member.tenant_id
-                )
-    if session is None:
-        raise AuthenticationFailed
-    return session
+    return await decide(
+        scopes, AuthenticationFailed, lambda store: _check_totp(store, tools, challenge_id, code)
+    )
+
+
+async def _join_team(
+    store: Store, tools: Tools, challenge_id: UUID, code: str, password: str
+) -> MfaStep | None:
+    match = await _subject(store, challenge_id, Purpose.STAFF_INVITE)
+    if match is None:
+        return None
+    challenge, found = match
+    member = found.staff
+    if member.role is not Role.ADMIN or not member.email_enc:
+        return None
+    check_password(password, tools.cipher.open("staff", "email_enc", member.id, member.email_enc))
+    if not await settle(store, tools, challenge, code) or member.status is not StaffStatus.PENDING:
+        return None
+    await store.set_secret(member.id, await tools.hasher.hash(password))
+    return await _mfa_step(store, tools, member, enroll=True)
 
 
 async def accept_invitation(
     scopes: Scopes, tools: Tools, challenge_id: UUID, code: str, password: str
 ) -> MfaStep:
-    step = None
-    async with scopes.auth() as store:
-        challenge = await store.lock_challenge(challenge_id, Purpose.STAFF_INVITE)
-        found = None
-        if challenge is not None and challenge.subject_id is not None:
-            found = await store.credentials(challenge.subject_id)
-        if found is not None and found.staff.role is Role.ADMIN and found.staff.email_enc:
-            member = found.staff
-            check_password(
-                password, tools.cipher.open("staff", "email_enc", member.id, found.staff.email_enc)
-            )
-            if await settle(store, tools, challenge, code) and member.status is StaffStatus.PENDING:
-                await store.set_secret(member.id, await tools.hasher.hash(password))
-                step = await _mfa_step(store, tools, member, enroll=True)
-    if step is None:
-        raise InvalidInvitation
-    return step
+    return await decide(
+        scopes,
+        InvalidInvitation,
+        lambda store: _join_team(store, tools, challenge_id, code, password),
+    )
 
 
 async def enroll_device(scopes: Scopes, tools: Tools, code: str) -> tuple[Device, str]:
@@ -207,50 +234,145 @@ async def _cashier(
     return device, found
 
 
+async def _open_till(
+    store: Store, tools: Tools, device_token: str, login_code: str, code: str, pin: str
+) -> Session | None:
+    match = await _cashier(store, tools, device_token, login_code)
+    if match is None or match[1].staff.status is StaffStatus.DISABLED:
+        return None
+    device, member = match[0], match[1].staff
+    if not await settle(store, tools, await store.lock_invitation(member.id), code):
+        return None
+    await store.set_secret(member.id, await tools.hasher.hash(pin))
+    await store.set_failures(member.id, 0, None)
+    await store.activate(member.id, 0)
+    await store.revoke_subject(member.id)
+    return await start_session(store, tools, member.id, member.role, member.tenant_id, device.id)
+
+
 async def activate_cashier(
     scopes: Scopes, tools: Tools, device_token: str, login_code: str, code: str, pin: str
 ) -> Session:
     check_pin(pin)
-    session = None
-    async with scopes.auth() as store:
-        match = await _cashier(store, tools, device_token, login_code)
-        if match is not None and match[1].staff.status is not StaffStatus.DISABLED:
-            device, found = match
-            member = found.staff
-            if await settle(store, tools, await store.lock_invitation(member.id), code):
-                await store.set_secret(member.id, await tools.hasher.hash(pin))
-                await store.set_failures(member.id, 0, None)
-                await store.activate(member.id, 0)
-                await store.revoke_subject(member.id)
-                session = await start_session(
-                    store, tools, member.id, member.role, member.tenant_id, device.id
-                )
-    if session is None:
-        raise InvalidInvitation
-    return session
+    return await decide(
+        scopes,
+        InvalidInvitation,
+        lambda store: _open_till(store, tools, device_token, login_code, code, pin),
+    )
+
+
+async def _check_pin(
+    store: Store, tools: Tools, device_token: str, login_code: str, pin: str
+) -> Session | None:
+    match = await _cashier(store, tools, device_token, login_code)
+    if match is None:
+        return None
+    device, found = match
+    member, now = found.staff, datetime.now(UTC)
+    locked = found.locked_until is not None and found.locked_until > now
+    if member.status is not StaffStatus.ACTIVE or locked:
+        return None
+    if not await tools.hasher.verify(found.secret_hash, pin):
+        failures = found.failures + 1
+        pause = lock_after(failures)
+        await store.set_failures(member.id, failures, now + pause if pause else None)
+        return None
+    await store.set_failures(member.id, 0, None)
+    return await start_session(store, tools, member.id, member.role, member.tenant_id, device.id)
 
 
 async def login_cashier(
     scopes: Scopes, tools: Tools, device_token: str, login_code: str, pin: str
 ) -> Session:
-    session = None
+    return await decide(
+        scopes,
+        AuthenticationFailed,
+        lambda store: _check_pin(store, tools, device_token, login_code, pin),
+    )
+
+
+async def request_password_reset(scopes: Scopes, tools: Tools, raw_email: str) -> Challenge:
+    email = normalize_email(raw_email)
     async with scopes.auth() as store:
-        match = await _cashier(store, tools, device_token, login_code)
-        now = datetime.now(UTC)
-        if match is not None:
-            device, found = match
-            member = found.staff
-            locked = found.locked_until is not None and found.locked_until > now
-            if member.status is StaffStatus.ACTIVE and not locked:
-                if await tools.hasher.verify(found.secret_hash, pin):
-                    await store.set_failures(member.id, 0, None)
-                    session = await start_session(
-                        store, tools, member.id, member.role, member.tenant_id, device.id
-                    )
-                else:
-                    failures = found.failures + 1
-                    pause = lock_after(failures)
-                    await store.set_failures(member.id, failures, now + pause if pause else None)
-    if session is None:
+        found = await store.credentials_by_email(tools.index.digest("email", email))
+        active = found is not None and found.staff.status is StaffStatus.ACTIVE
+        challenge, code = await issue_code(
+            store,
+            tools,
+            Purpose.PASSWORD_RESET,
+            ttl=timedelta(minutes=15),
+            payload=email,
+            tenant_id=found.staff.tenant_id if found else None,
+            subject_id=found.staff.id if found else None,
+        )
+        if not active:
+            await store.consume_challenge(challenge.id)
+    if active:
+        await tools.sender.send_email(
+            email, "Restablecer contraseña", f"Tu código es {code}. Vence en 15 minutos."
+        )
+    return challenge
+
+
+async def _change_password(
+    store: Store, tools: Tools, challenge_id: UUID, code: str, password: str
+) -> bool:
+    challenge = await store.lock_challenge(challenge_id, Purpose.PASSWORD_RESET)
+    if challenge is None or challenge.subject_id is None:
+        return False
+    check_password(password, payload_of(tools, challenge))
+    if not await settle(store, tools, challenge, code):
+        return False
+    staff_id = challenge.subject_id
+    await store.set_secret(staff_id, await tools.hasher.hash(password))
+    await store.revoke_subject(staff_id)
+    await store.audit(staff_id, "password.reset", staff_id, challenge.tenant_id)
+    return True
+
+
+async def reset_password(
+    scopes: Scopes, tools: Tools, challenge_id: UUID, code: str, password: str
+) -> None:
+    async with scopes.auth() as store:
+        done = await _change_password(store, tools, challenge_id, code, password)
+    if not done:
         raise AuthenticationFailed
-    return session
+
+
+async def create_recovery_codes(
+    scopes: Scopes, tools: Tools, tenant_id: UUID, staff_id: UUID
+) -> list[str]:
+    codes = [secrets.token_hex(8) for _ in range(8)]
+    async with scopes.auth() as store:
+        await store.replace_recovery_codes(
+            tenant_id, staff_id, [tools.index.digest("recovery", code) for code in codes]
+        )
+        await store.audit(staff_id, "recovery.create", staff_id, tenant_id)
+    return codes
+
+
+async def _use_recovery(
+    store: Store, tools: Tools, challenge_id: UUID, code: str
+) -> MfaStep | None:
+    challenge = await store.lock_challenge(challenge_id, Purpose.MFA)
+    if challenge is None or challenge.subject_id is None:
+        return None
+    found = await store.credentials(challenge.subject_id)
+    digest = tools.index.digest("recovery", code)
+    if (
+        found is None
+        or found.staff.status is not StaffStatus.ACTIVE
+        or not await store.use_recovery_code(found.staff.id, digest)
+    ):
+        await store.fail_challenge(challenge.id)
+        return None
+    member = found.staff
+    await store.revoke_subject(member.id)
+    await store.audit(member.id, "recovery.use", member.id, member.tenant_id)
+    return await _mfa_step(store, tools, member, enroll=True)
+
+
+async def recover_totp(scopes: Scopes, tools: Tools, challenge_id: UUID, code: str) -> MfaStep:
+    return await decide(
+        scopes, AuthenticationFailed, lambda store: _use_recovery(store, tools, challenge_id, code)
+    )

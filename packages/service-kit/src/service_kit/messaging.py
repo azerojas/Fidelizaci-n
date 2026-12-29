@@ -105,7 +105,20 @@ class PubSubPublisher:
 
 
 async def publish_pending(engine: AsyncEngine, publisher: EventPublisher, limit: int = 50) -> int:
-    published = 0
+    slots = asyncio.Semaphore(10)
+
+    async def send(row: Any) -> UUID | None:
+        async with slots:
+            try:
+                await publisher.publish(row.topic, row.payload)
+            except httpx.HTTPError as exc:
+                logger.warning(
+                    "outbox_publish_failed",
+                    extra={"event_id": str(row.id), "error_type": type(exc).__name__},
+                )
+                return None
+        return UUID(str(row.id))
+
     async with engine.begin() as connection:
         rows = (
             await connection.execute(
@@ -116,20 +129,12 @@ async def publish_pending(engine: AsyncEngine, publisher: EventPublisher, limit:
                 {"limit": limit},
             )
         ).all()
-        for row in rows:
-            try:
-                await publisher.publish(row.topic, row.payload)
-            except httpx.HTTPError as exc:
-                logger.warning(
-                    "outbox_publish_failed",
-                    extra={"event_id": str(row.id), "error_type": type(exc).__name__},
-                )
-                break
+        sent = [item for item in await asyncio.gather(*(send(row) for row in rows)) if item]
+        if sent:
             await connection.execute(
-                text("UPDATE outbox SET published_at = now() WHERE id = :id"), {"id": row.id}
+                text("UPDATE outbox SET published_at = now() WHERE id = ANY(:ids)"), {"ids": sent}
             )
-            published += 1
-    return published
+    return len(sent)
 
 
 async def outbox_age_seconds(engine: AsyncEngine) -> float:

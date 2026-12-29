@@ -1,4 +1,3 @@
-import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import asdict
@@ -8,12 +7,10 @@ from uuid import UUID, uuid7
 
 from service_kit.context import current_correlation_id
 from service_kit.db import scoped_transaction
-from service_kit.events import EventEnvelope
-from service_kit.idempotency import begin_idempotent, finish_idempotent
-from service_kit.messaging import append_outbox
-from sqlalchemy import CursorResult, Row, text
+from service_kit.repository import SqlSession
+from sqlalchemy import Row
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine
 
 from identity.application.errors import EmailUnavailable
 from identity.application.ports.store import Scopes, Store
@@ -60,12 +57,8 @@ def _staff(row: Row[Any]) -> StaffMember:
     )
 
 
-class SqlStore:
-    def __init__(self, connection: AsyncConnection) -> None:
-        self._connection = connection
-
-    async def _run(self, sql: str, **params: Any) -> CursorResult[Any]:
-        return await self._connection.execute(text(sql), params)
+class SqlStore(SqlSession):
+    topic = TOPIC
 
     async def add_challenge(self, challenge: Challenge) -> None:
         await self._run(
@@ -260,6 +253,27 @@ class SqlStore:
             id=staff_id,
         )
 
+    async def replace_recovery_codes(
+        self, tenant_id: UUID, staff_id: UUID, codes: list[bytes]
+    ) -> None:
+        await self._run("DELETE FROM recovery_code WHERE staff_id = :staff", staff=staff_id)
+        for code in codes:
+            await self._run(
+                "INSERT INTO recovery_code (tenant_id, staff_id, code_hmac)"
+                " VALUES (:tenant, :staff, :code)",
+                tenant=tenant_id,
+                staff=staff_id,
+                code=code,
+            )
+
+    async def use_recovery_code(self, staff_id: UUID, code_hmac: bytes) -> bool:
+        result = await self._run(
+            "DELETE FROM recovery_code WHERE staff_id = :staff AND code_hmac = :code",
+            staff=staff_id,
+            code=code_hmac,
+        )
+        return result.rowcount == 1
+
     async def set_failures(
         self, staff_id: UUID, failures: int, locked_until: datetime | None
     ) -> None:
@@ -376,6 +390,15 @@ class SqlStore:
         ).first()
         return Consent(**row._mapping) if row else None
 
+    async def granted_consents(self, customer_id: UUID) -> set[tuple[UUID, str]]:
+        rows = await self._run(
+            "SELECT DISTINCT ON (tenant_id, purpose) tenant_id, purpose, granted FROM consent"
+            " WHERE customer_id = :customer AND tenant_id IS NOT NULL"
+            " ORDER BY tenant_id, purpose, created_at DESC, id DESC",
+            customer=customer_id,
+        )
+        return {(row.tenant_id, row.purpose) for row in rows if row.granted}
+
     async def add_consent(self, consent: Consent) -> None:
         await self._run(
             "INSERT INTO consent (id, tenant_id, customer_id, purpose, granted, policy_version,"
@@ -441,32 +464,13 @@ class SqlStore:
     async def audit(
         self, actor_id: UUID, action: str, object_id: UUID, tenant_id: UUID | None
     ) -> None:
-        await self._run(
-            "INSERT INTO audit_log (id, tenant_id, actor_id, action, object_id, correlation_id)"
-            " VALUES (:id, :tenant, :actor, :action, :object, :correlation)",
-            id=uuid7(),
-            tenant=tenant_id,
-            actor=actor_id,
-            action=action,
-            object=object_id,
-            correlation=current_correlation_id(),
-        )
+        await self._audit(tenant_id, actor_id, action, object_id)
 
     async def _emit(
         self, tenant_id: UUID, aggregate_id: UUID, version: int, event: DomainEvent
     ) -> None:
-        await append_outbox(
-            self._connection,
-            TOPIC,
-            EventEnvelope(
-                type=EVENT_TYPES[type(event)],
-                tenant_id=tenant_id,
-                aggregate_id=aggregate_id,
-                aggregate_version=version,
-                correlation_id=current_correlation_id(),
-                data=asdict(event),
-            ),
-        )
+        kind = EVENT_TYPES[type(event)]
+        await self._publish(tenant_id, kind, aggregate_id, version, asdict(event))
 
     async def emit_tenant(self, tenant_id: UUID, event: DomainEvent) -> None:
         await self._emit(tenant_id, tenant_id, 1, event)
@@ -481,17 +485,6 @@ class SqlStore:
         version = result.scalar_one()
         for tenant_id in tenant_ids:
             await self._emit(tenant_id, customer_id, version, event)
-
-    async def replay(
-        self, tenant_id: UUID, actor_id: UUID, route: str, key: str, digest: str
-    ) -> dict[str, Any] | None:
-        return await begin_idempotent(self._connection, tenant_id, actor_id, route, key, digest)
-
-    async def remember(
-        self, tenant_id: UUID, actor_id: UUID, route: str, key: str, response: dict[str, Any]
-    ) -> None:
-        stored = json.loads(json.dumps(response, default=str))
-        await finish_idempotent(self._connection, tenant_id, actor_id, route, key, stored)
 
 
 def make_scopes(app: AsyncEngine, auth: AsyncEngine, customer: AsyncEngine) -> Scopes:

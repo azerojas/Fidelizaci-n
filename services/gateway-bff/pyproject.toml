@@ -1,0 +1,20 @@
+[project]
+name = "gateway"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "httpx-aiohttp>=0.3.0",
+    "pydantic-settings",
+    "service-kit",
+    "uvicorn",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/gateway"]
+
+[tool.uv.sources]
+service-kit = { workspace = true }

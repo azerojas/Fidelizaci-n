@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Cobros</string>
+    <string name="title">Cobros de tu negocio</string>
+    <string name="explain">Este celular avisa al panel cuando llega un pago. Solo lee los avisos de las apps de cobro configuradas; los demás se ignoran y nunca salen del teléfono.</string>
+    <string name="code_hint">Clave de conexión</string>
+    <string name="pair">Conectar</string>
+    <string name="pairing">Conectando…</string>
+    <string name="paired">Conectado al panel.</string>
+    <string name="not_paired">Crea la clave en el panel, en Pagos, y escríbela aquí.</string>
+    <string name="pair_failed">No se pudo conectar. Revisa la clave y tu internet.</string>
+    <string name="allow">Permitir leer avisos</string>
+    <string name="allowed">Lectura de avisos permitida.</string>
+    <string name="not_allowed">Falta permitir la lectura de avisos.</string>
+    <string name="no_sources">Esta versión todavía no tiene apps de cobro configuradas.</string>
+    <string name="revoked">El panel desconectó este celular. Crea una clave nueva.</string>
+    <string name="pending">Pagos por enviar: %1$d</string>
+</resources>

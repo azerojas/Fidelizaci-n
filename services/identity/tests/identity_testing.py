@@ -1,4 +1,3 @@
-import base64
 import re
 import secrets
 from dataclasses import dataclass, field
@@ -11,10 +10,6 @@ from identity.domain.policies.totp import code_for
 
 PASSWORD = "un-perro-verde-27"
 PIN = "284913"
-
-
-def random_key() -> str:
-    return base64.b64encode(secrets.token_bytes(32)).decode()
 
 
 def random_phone() -> str:

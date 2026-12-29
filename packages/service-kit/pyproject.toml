@@ -3,9 +3,11 @@ name = "service-kit"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "alembic>=1.20.1",
     "asyncpg>=0.32.0",
     "cryptography>=51.0.1",
     "fastapi>=0.169.1",
+    "httptools>=0.7",
     "httpx>=0.29.0",
     "opentelemetry-exporter-otlp-proto-http>=1.46.2",
     "opentelemetry-sdk>=1.46.2",
@@ -13,6 +15,8 @@ dependencies = [
     "pydantic-settings>=2.16.4",
     "pyjwt[crypto]>=2.15.1",
     "sqlalchemy[asyncio]>=2.1.10",
+    "uvicorn>=0.58.0",
+    "uvloop>=0.22 ; sys_platform != 'win32'",
 ]
 
 [build-system]

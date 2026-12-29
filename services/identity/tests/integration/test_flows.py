@@ -1,6 +1,7 @@
 import asyncio
 from typing import Any
 
+import pytest
 from fastapi import FastAPI
 from identity_testing import PASSWORD, random_phone, totp
 from service_kit.auth import Role, actor_from_claims
@@ -68,9 +69,10 @@ async def test_concurrent_registration_creates_one_customer(app: FastAPI, api: A
     assert len({actor(app, session).id for session in sessions}) == 1
 
 
-async def test_marketing_consent(api: Any, shop: Any, other_shop: Any) -> None:
+@pytest.mark.parametrize("purpose", ["marketing", "location"])
+async def test_consents_are_separate(api: Any, shop: Any, other_shop: Any, purpose: str) -> None:
     session = await api.customer(branch_code=shop.branch["public_code"])
-    url, tenant = "/v1/me/consents/marketing", (await api.get("/me", session))["businesses"][0]
+    url, tenant = f"/v1/me/consents/{purpose}", (await api.get("/me", session))["businesses"][0]
     from identity_testing import auth
 
     async def put(tenant_id: str, granted: bool) -> int:
@@ -82,7 +84,8 @@ async def test_marketing_consent(api: Any, shop: Any, other_shop: Any) -> None:
     for granted in (True, False):
         assert await put(tenant["tenant_id"], granted) == 204
         current = (await api.get("/me", session))["businesses"][0]
-        assert current["marketing"] is granted
+        assert current[purpose] is granted
+        assert not current["location" if purpose == "marketing" else "marketing"]
 
 
 async def test_join_second_business(api: Any, shop: Any, other_shop: Any) -> None:
@@ -150,3 +153,58 @@ async def test_erasure_removes_identity(app: FastAPI, api: Any, shop: Any) -> No
     assert (await api.post("/me/businesses", {"branch_code": "0" * 16}, session)).is_error
     fresh = await api.customer(phone)
     assert actor(app, fresh).id != actor(app, session).id
+
+
+async def test_password_reset_revokes_sessions(api: Any, shop: Any) -> None:
+    challenge = await api.ok("/auth/password/forgot", {"email": shop.email})
+    unknown = await api.post("/auth/password/forgot", {"email": "nadie@ejemplo.pe"})
+    assert unknown.status_code == 202
+    new = "otro-gato-azul-91"
+    body = {
+        "challenge_id": challenge["challenge_id"],
+        "code": api.inbox.code(shop.email),
+        "password": new,
+    }
+    await api.ok("/auth/password/reset", body)
+    refresh = {"refresh_token": shop.owner["refresh_token"]}
+    assert (await api.post("/auth/refresh", refresh)).status_code == 401
+    old = {"email": shop.email, "password": PASSWORD}
+    assert (await api.post("/auth/login", old)).status_code == 401
+    await api.ok("/auth/login", old | {"password": new})
+
+
+async def test_recovery_code_replaces_totp_once(api: Any, shop: Any) -> None:
+    code = (await api.ok("/recovery-codes", None, shop.owner))["codes"][0]
+    login = {"email": shop.email, "password": PASSWORD}
+    step = await api.ok("/auth/login", login)
+    body = {"challenge_id": step["challenge_id"], "code": code}
+    fresh = await api.ok("/auth/totp/recover", body)
+    assert fresh["totp_secret"] != shop.secret
+    await api.ok(
+        "/auth/totp", {"challenge_id": fresh["challenge_id"], "code": totp(fresh["totp_secret"])}
+    )
+    step = await api.ok("/auth/login", login)
+    again = body | {"challenge_id": step["challenge_id"]}
+    assert (await api.post("/auth/totp/recover", again)).status_code == 401
+
+
+async def test_branch_token_and_whatsapp_need_membership_and_consent(
+    app: FastAPI, api: Any, shop: Any, other_shop: Any
+) -> None:
+    from identity_testing import auth
+
+    session = await api.customer("987650001", shop.branch["public_code"])
+    tenant = (await api.get("/business", shop.owner))["id"]
+    foreign = (await api.get("/business", other_shop.owner))["id"]
+    branches = await api.get(f"/me/businesses/{tenant}/branches", session)
+    assert branches[0]["id"] == shop.branch["id"]
+    denied = await api.client.get(f"/v1/me/businesses/{foreign}/branches", headers=auth(session))
+    assert denied.status_code == 404
+    path = f"/customers/{actor(app, session).id}/whatsapp-link"
+    message = {"message": "Hola, tenemos una promo"}
+    assert (await api.post(path, message, shop.owner)).status_code == 404
+    consent = {"tenant_id": tenant, "granted": True, "policy_version": "1"}
+    await api.client.put("/v1/me/consents/marketing", json=consent, headers=auth(session))
+    link = await api.ok(path, message, shop.owner)
+    assert link["url"].startswith("https://wa.me/51987650001?text=Hola")
+    assert (await api.post(path, message, other_shop.owner)).status_code == 404

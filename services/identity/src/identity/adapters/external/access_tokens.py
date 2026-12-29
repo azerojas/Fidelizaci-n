@@ -10,6 +10,8 @@ from cryptography.hazmat.primitives.serialization import (
 )
 
 TTL = timedelta(minutes=10)
+BRANCH_TTL = timedelta(hours=1)
+BRANCH_AUDIENCE = "fidelizacion-branch"
 
 
 class SignedAccessTokens:
@@ -54,3 +56,15 @@ class SignedAccessTokens:
         }
         claims |= {name: str(value) for name, value in optional.items() if value}
         return jwt.encode(claims, self._key, algorithm="EdDSA"), now + TTL
+
+    def issue_branch(self, tenant_id: UUID, branch_id: UUID) -> str:
+        now = datetime.now(UTC).replace(microsecond=0)
+        claims = {
+            "iss": self._issuer,
+            "aud": BRANCH_AUDIENCE,
+            "sub": str(branch_id),
+            "tenant_id": str(tenant_id),
+            "iat": now,
+            "exp": now + BRANCH_TTL,
+        }
+        return jwt.encode(claims, self._key, algorithm="EdDSA")

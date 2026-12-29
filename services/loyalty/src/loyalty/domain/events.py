@@ -41,11 +41,20 @@ class PointsReversed:
     balance: int
 
 
-DomainEvent = StampGranted | RewardUnlocked | RewardRedeemed | PointsReversed
+@dataclass(frozen=True, slots=True)
+class PointsExpired:
+    account_id: UUID
+    customer_id: UUID
+    units: int
+    balance: int
+
+
+DomainEvent = StampGranted | RewardUnlocked | RewardRedeemed | PointsReversed | PointsExpired
 
 EVENT_TYPES: dict[type[DomainEvent], str] = {
     StampGranted: "stamp.granted",
     RewardUnlocked: "reward.unlocked",
     RewardRedeemed: "reward.redeemed",
     PointsReversed: "points.reversed",
+    PointsExpired: "points.expired",
 }

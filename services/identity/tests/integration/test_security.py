@@ -1,5 +1,5 @@
 import asyncio
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid7
 
 import asyncpg
@@ -7,7 +7,8 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from identity.config import Settings
-from identity_testing import PASSWORD, PIN, auth, random_key, random_phone, totp
+from identity_testing import PASSWORD, PIN, auth, random_phone, totp
+from platform_testing import random_key
 from pydantic import SecretStr, ValidationError
 
 UNPROTECTED = """
@@ -22,12 +23,12 @@ async def test_private_routes_reject_anonymous(app: FastAPI, client: httpx.Async
         if path.startswith(("/v1/auth/", "/v1/public/")):
             continue
         for method in operations:
-            for name in ("branch_id", "staff_id", "device_id"):
+            for name in ("branch_id", "staff_id", "device_id", "tenant_id", "customer_id"):
                 path = path.replace(f"{{{name}}}", str(uuid7()))
             response = await client.request(method, path)
             assert response.status_code == 401, (method, path)
             checked += 1
-    assert checked == 15
+    assert checked == 19
 
 
 async def test_roles_are_enforced(api: Any, shop: Any) -> None:
@@ -119,7 +120,7 @@ async def test_signup_does_not_reveal_accounts(api: Any, shop: Any) -> None:
     body = {"business_name": "X", "category": "otro", "owner_name": "Y", "email": shop.email}
     response = await api.post("/auth/signup", body)
     assert response.status_code == 202
-    assert set(response.json()) == {"challenge_id", "expires_at"}
+    assert set(response.json()) == {"challenge_id", "expires_at", "code_required"}
     assert "Ya tienes una cuenta" in api.inbox.last(shop.email)
 
 
@@ -202,7 +203,7 @@ async def test_rls_contains_unfiltered_queries(
     database: Any, api: Any, shop: Any, other_shop: Any
 ) -> None:
     tenant = (await api.get("/business", shop.owner))["id"]
-    connection = await database.role("app")
+    connection = await database.connect("app")
     try:
         assert await connection.fetchval("SELECT count(*) FROM staff") == 0
         async with connection.transaction():
@@ -231,7 +232,7 @@ async def test_rls_contains_unfiltered_queries(
     ],
 )
 async def test_database_roles_are_limited(database: Any, role: str, statement: str) -> None:
-    connection = await database.role(role)
+    connection = await database.connect(role)
     try:
         with pytest.raises(asyncpg.InsufficientPrivilegeError):
             await connection.execute(statement)
@@ -269,3 +270,32 @@ def test_production_requires_real_providers() -> None:
             index_key=SecretStr(random_key()),
             messaging_provider="console",
         )
+
+
+@pytest.mark.parametrize("environment", ["staging", "production"])
+def test_codes_cannot_be_skipped_outside_local(
+    environment: Literal["staging", "production"],
+) -> None:
+    url = SecretStr("postgresql+asyncpg://x")
+    with pytest.raises(ValidationError, match="solo se pueden desactivar en local"):
+        Settings(
+            environment=environment,
+            database_url=url,
+            auth_database_url=url,
+            customer_database_url=url,
+            access_token_private_key=SecretStr("x"),
+            field_keys=SecretStr("{}"),
+            index_key=SecretStr(random_key()),
+            skip_codes=True,
+        )
+
+
+async def test_names_with_control_characters_are_rejected(api: Any, shop: Any) -> None:
+    signup = {
+        "business_name": "Café\x00",
+        "category": "cafe",
+        "owner_name": "Dueño",
+        "email": f"{uuid7().hex}@ejemplo.pe",
+    }
+    assert (await api.post("/auth/signup", signup)).status_code == 422
+    assert (await api.post("/branches", {"name": "Sur\x00"}, shop.owner)).status_code == 422

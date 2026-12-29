@@ -7,11 +7,12 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
 from loyalty.application.errors import InvalidToken
-from loyalty.application.ports.qr import CardToken, RedemptionToken
+from loyalty.application.ports.qr import CardToken, NetworkToken, RedemptionToken
 
 ISSUER = "loyalty"
 CARD_AUDIENCE = "loyalty-qr-card"
 REDEMPTION_AUDIENCE = "loyalty-qr-redemption"
+NETWORK_AUDIENCE = "loyalty-qr-network"
 
 
 class SignedQrTokens:
@@ -80,5 +81,26 @@ class SignedQrTokens:
             UUID(claims["sub"]),
             UUID(claims["tenant_id"]),
             UUID(claims["reward_id"]),
+            datetime.fromtimestamp(claims["exp"], UTC),
+        )
+
+    def issue_network(
+        self, customer_id: UUID, agreement_id: UUID, account_id: UUID, points: int
+    ) -> tuple[str, datetime]:
+        extra = {
+            "agreement_id": str(agreement_id),
+            "account_id": str(account_id),
+            "points": str(points),
+        }
+        return self._issue(NETWORK_AUDIENCE, customer_id, self._redemption_ttl, extra)
+
+    def read_network(self, token: str) -> NetworkToken:
+        claims = self._read(NETWORK_AUDIENCE, token)
+        return NetworkToken(
+            UUID(claims["jti"]),
+            UUID(claims["sub"]),
+            UUID(claims["agreement_id"]),
+            UUID(claims["account_id"]),
+            int(claims["points"]),
             datetime.fromtimestamp(claims["exp"], UTC),
         )

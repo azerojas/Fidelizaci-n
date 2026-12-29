@@ -1,8 +1,11 @@
 import hashlib
 import json
-from typing import Any
+from collections.abc import Awaitable, Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Any, Protocol
 from uuid import UUID
 
+from pydantic import BaseModel
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
@@ -68,3 +71,31 @@ async def finish_idempotent(
             "response": json.dumps(response, default=str),
         },
     )
+
+
+class Ledger(Protocol):
+    async def replay(
+        self, tenant_id: UUID, actor_id: UUID, route: str, key: str, digest: str
+    ) -> dict[str, Any] | None: ...
+    async def remember(
+        self, tenant_id: UUID, actor_id: UUID, route: str, key: str, response: dict[str, Any]
+    ) -> None: ...
+
+
+async def run_once[S: Ledger, T: BaseModel](
+    scope: AbstractAsyncContextManager[S],
+    tenant_id: UUID,
+    actor_id: UUID,
+    route: str,
+    key: str,
+    digest: str,
+    output: type[T],
+    operation: Callable[[S], Awaitable[object]],
+) -> T:
+    async with scope as store:
+        stored = await store.replay(tenant_id, actor_id, route, key, digest)
+        if stored is not None:
+            return output.model_validate(stored)
+        result = output.model_validate(await operation(store))
+        await store.remember(tenant_id, actor_id, route, key, result.model_dump(mode="json"))
+        return result

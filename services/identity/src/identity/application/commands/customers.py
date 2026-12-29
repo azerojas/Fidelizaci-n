@@ -1,3 +1,4 @@
+from typing import Literal
 from uuid import UUID, uuid7
 
 from identity.application.commands.challenges import issue_code, payload_of, settle
@@ -30,6 +31,24 @@ async def _join(store: Store, customer_id: UUID, tenant_id: UUID, branch_id: UUI
         )
 
 
+async def _enter(
+    store: Store, tools: Tools, phone: str, policy_version: str, branch_code: str | None
+) -> Session:
+    new_id = uuid7()
+    customer = await store.open_customer(
+        new_id,
+        tools.cipher.seal("customer", "phone_enc", new_id, phone),
+        tools.index.digest("phone", phone),
+    )
+    latest = await store.latest_consent(customer.id, "SERVICE", None)
+    if latest is None or latest.policy_version != policy_version:
+        await store.add_consent(Consent(customer.id, "SERVICE", True, policy_version, "PWA"))
+    branch = await store.branch_by_code(branch_code) if branch_code else None
+    if branch is not None:
+        await _join(store, customer.id, branch.tenant_id, branch.id)
+    return await start_session(store, tools, customer.id, Role.CUSTOMER)
+
+
 async def verify_otp(
     scopes: Scopes,
     tools: Tools,
@@ -38,25 +57,9 @@ async def verify_otp(
     policy_version: str,
     branch_code: str | None,
 ) -> Session:
-    session = None
     async with scopes.auth() as store:
         phone = await _verified_phone(store, tools, challenge_id, code)
-        if phone is not None:
-            new_id = uuid7()
-            customer = await store.open_customer(
-                new_id,
-                tools.cipher.seal("customer", "phone_enc", new_id, phone),
-                tools.index.digest("phone", phone),
-            )
-            latest = await store.latest_consent(customer.id, "SERVICE", None)
-            if latest is None or latest.policy_version != policy_version:
-                await store.add_consent(
-                    Consent(customer.id, "SERVICE", True, policy_version, "PWA")
-                )
-            branch = await store.branch_by_code(branch_code) if branch_code else None
-            if branch is not None:
-                await _join(store, customer.id, branch.tenant_id, branch.id)
-            session = await start_session(store, tools, customer.id, Role.CUSTOMER)
+        session = await _enter(store, tools, phone, policy_version, branch_code) if phone else None
     if session is None:
         raise AuthenticationFailed
     return session
@@ -74,25 +77,30 @@ async def join_business(scopes: Scopes, customer_id: UUID, branch_code: str) -> 
     return branch.tenant_id
 
 
-async def set_marketing_consent(
-    scopes: Scopes, customer_id: UUID, tenant_id: UUID, granted: bool, policy_version: str
+async def set_consent(
+    scopes: Scopes,
+    customer_id: UUID,
+    tenant_id: UUID,
+    purpose: Literal["MARKETING", "LOCATION"],
+    granted: bool,
+    policy_version: str,
 ) -> None:
     async with scopes.customer(customer_id) as store:
         await store.lock_customer(customer_id)
         if tenant_id not in {tenant.id for tenant in await store.customer_tenants(customer_id)}:
             raise NotFound
-        latest = await store.latest_consent(customer_id, "MARKETING", tenant_id)
+        latest = await store.latest_consent(customer_id, purpose, tenant_id)
         if latest and (latest.granted, latest.policy_version) == (granted, policy_version):
             return
         if latest is None and not granted:
             return
         await store.add_consent(
-            Consent(customer_id, "MARKETING", granted, policy_version, "PWA", tenant_id)
+            Consent(customer_id, purpose, granted, policy_version, "PWA", tenant_id)
         )
         await store.emit_customer(
             [tenant_id],
             customer_id,
-            ConsentChanged(customer_id, "MARKETING", granted, policy_version),
+            ConsentChanged(customer_id, purpose, granted, policy_version),
         )
 
 

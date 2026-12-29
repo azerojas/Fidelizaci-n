@@ -2,15 +2,19 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import BaseModel, Field, StringConstraints
+from service_kit.schemas import PARAGRAPH, Input, Name, Output
 
 from identity.domain.entities.models import Role, StaffStatus
 
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
 Phone = Annotated[str, StringConstraints(min_length=9, max_length=20)]
 Email = Annotated[
     str,
-    StringConstraints(strip_whitespace=True, max_length=254, pattern=r"^[^@\s]+@[^@\s]+\.[^@\s]+$"),
+    StringConstraints(
+        strip_whitespace=True,
+        max_length=254,
+        pattern=r"^[^@\s\x00-\x1f\x7f]+@[^@\s\x00-\x1f\x7f]+\.[^@\s\x00-\x1f\x7f]+$",
+    ),
 ]
 Password = Annotated[str, StringConstraints(min_length=1, max_length=128)]
 Digits6 = Annotated[str, StringConstraints(pattern="^[0-9]{6}$")]
@@ -20,14 +24,6 @@ BranchCode = Annotated[str, StringConstraints(pattern="^[0-9a-f]{16}$")]
 PolicyVersion = Annotated[str, StringConstraints(pattern="^[A-Za-z0-9._-]{1,40}$")]
 HumanToken = Annotated[str, StringConstraints(max_length=2048)]
 Category = Literal["cafe", "restaurante", "barberia", "salon", "salud", "deporte", "tienda", "otro"]
-
-
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class Output(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
 
 
 class OtpInput(Input):
@@ -119,7 +115,7 @@ class JoinInput(Input):
     branch_code: BranchCode
 
 
-class MarketingInput(Input):
+class ConsentInput(Input):
     tenant_id: UUID
     granted: bool
     policy_version: PolicyVersion
@@ -133,6 +129,7 @@ class EraseInput(Input):
 class ChallengeOutput(BaseModel):
     challenge_id: UUID
     expires_at: datetime
+    code_required: bool = True
 
 
 class MfaOutput(Output):
@@ -140,6 +137,7 @@ class MfaOutput(Output):
     expires_at: datetime
     totp_secret: str | None
     totp_uri: str | None
+    code_required: bool = True
 
 
 class SessionOutput(Output):
@@ -163,7 +161,9 @@ class BranchOutput(Output):
 
 class PublicBranchOutput(BaseModel):
     business_name: str
+    category: str
     branch_name: str
+    branch_token: str
 
 
 class StaffOutput(Output):
@@ -201,7 +201,9 @@ class EnrolledDeviceOutput(BaseModel):
 class CustomerBusinessOutput(Output):
     tenant_id: UUID
     name: str
+    category: str
     marketing: bool
+    location: bool
 
 
 class ProfileOutput(Output):
@@ -212,3 +214,34 @@ class ProfileOutput(Output):
 
 class JoinOutput(BaseModel):
     tenant_id: UUID
+
+
+class ForgotInput(Input):
+    email: Email
+    human_token: HumanToken = ""
+
+
+class RecoverInput(Input):
+    challenge_id: UUID
+    code: Annotated[str, StringConstraints(pattern="^[0-9a-f]{16}$")]
+
+
+class RecoveryCodesOutput(BaseModel):
+    codes: list[str]
+
+
+class BranchAccessOutput(BaseModel):
+    id: UUID
+    name: str
+    branch_token: str
+
+
+class WhatsappInput(Input):
+    message: Annotated[
+        str,
+        StringConstraints(strip_whitespace=True, min_length=1, max_length=500, pattern=PARAGRAPH),
+    ]
+
+
+class LinkOutput(BaseModel):
+    url: str

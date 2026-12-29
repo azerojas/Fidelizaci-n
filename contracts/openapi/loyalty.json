@@ -128,6 +128,48 @@
       }
     },
     "/v1/programs/{program_id}/rewards": {
+      "get": {
+        "summary": "List Rewards",
+        "operationId": "list_rewards_v1_programs__program_id__rewards_get",
+        "parameters": [
+          {
+            "name": "program_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Program Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/RewardOutput"
+                  },
+                  "title": "Response List Rewards V1 Programs  Program Id  Rewards Get"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
       "post": {
         "summary": "Post Reward",
         "operationId": "post_reward_v1_programs__program_id__rewards_post",
@@ -175,6 +217,102 @@
                 }
               }
             }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/card-logo": {
+      "get": {
+        "summary": "Get Logo",
+        "operationId": "get_logo_v1_card_logo_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoOutput"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "summary": "Put Logo",
+        "operationId": "put_logo_v1_card_logo_put",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "summary": "Delete Logo",
+        "operationId": "delete_logo_v1_card_logo_delete",
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          }
+        }
+      }
+    },
+    "/v1/public/logos/{logo_id}": {
+      "get": {
+        "summary": "Public Logo",
+        "operationId": "public_logo_v1_public_logos__logo_id__get",
+        "parameters": [
+          {
+            "name": "logo_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Logo Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response"
           },
           "422": {
             "description": "Validation Error",
@@ -315,6 +453,39 @@
         }
       }
     },
+    "/v1/debts/{debt_id}/resolve": {
+      "post": {
+        "summary": "Resolve Debt",
+        "operationId": "resolve_debt_v1_debts__debt_id__resolve_post",
+        "parameters": [
+          {
+            "name": "debt_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Debt Id"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me/cards": {
       "get": {
         "summary": "My Cards",
@@ -393,10 +564,346 @@
         }
       }
     },
+    "/v1/network/agreements": {
+      "get": {
+        "summary": "List Agreements",
+        "operationId": "list_agreements_v1_network_agreements_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/AgreementListItem"
+                  },
+                  "title": "Response List Agreements V1 Network Agreements Get"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "summary": "Propose",
+        "operationId": "propose_v1_network_agreements_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProposalInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgreementOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/network/agreements/{agreement_id}/accept": {
+      "post": {
+        "summary": "Accept",
+        "operationId": "accept_v1_network_agreements__agreement_id__accept_post",
+        "parameters": [
+          {
+            "name": "agreement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Agreement Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AcceptInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgreementOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/network/agreements/{agreement_id}/suspend": {
+      "post": {
+        "summary": "Suspend",
+        "operationId": "suspend_v1_network_agreements__agreement_id__suspend_post",
+        "parameters": [
+          {
+            "name": "agreement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Agreement Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AgreementOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/network/agreements/{agreement_id}/settlements": {
+      "post": {
+        "summary": "Settle",
+        "operationId": "settle_v1_network_agreements__agreement_id__settlements_post",
+        "parameters": [
+          {
+            "name": "agreement_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Agreement Id"
+            }
+          },
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SettleInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SettlementOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/network/redemptions": {
+      "post": {
+        "summary": "Redeem",
+        "operationId": "redeem_v1_network_redemptions_post",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 8,
+              "maxLength": 128,
+              "pattern": "^[A-Za-z0-9_-]+$",
+              "title": "Idempotency-Key"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkRedeemInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkRedemptionOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/network": {
+      "get": {
+        "summary": "Options",
+        "operationId": "options_v1_me_network_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/NetworkOption"
+                  },
+                  "type": "array",
+                  "title": "Response Options V1 Me Network Get"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/me/network-tokens": {
+      "post": {
+        "summary": "Network Token",
+        "operationId": "network_token_v1_me_network_tokens_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NetworkTokenInput"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenOutput"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/events": {
       "post": {
-        "summary": "Receive Event",
-        "operationId": "receive_event_internal_events_post",
+        "summary": "Receive",
+        "operationId": "receive_internal_events_post",
         "requestBody": {
           "content": {
             "application/json": {
@@ -413,7 +920,11 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/EventResult"
+                  "additionalProperties": {
+                    "type": "string"
+                  },
+                  "type": "object",
+                  "title": "Response Receive Internal Events Post"
                 }
               }
             }
@@ -434,6 +945,225 @@
   },
   "components": {
     "schemas": {
+      "AcceptInput": {
+        "properties": {
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Name"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "version",
+          "name"
+        ],
+        "title": "AcceptInput"
+      },
+      "AgreementListItem": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "issuer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Issuer Id"
+          },
+          "receiver_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Receiver Id"
+          },
+          "issuer_name": {
+            "type": "string",
+            "title": "Issuer Name"
+          },
+          "receiver_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receiver Name"
+          },
+          "cents_per_point": {
+            "type": "integer",
+            "title": "Cents Per Point"
+          },
+          "exposure_limit_cents": {
+            "type": "integer",
+            "title": "Exposure Limit Cents"
+          },
+          "terms_version": {
+            "type": "string",
+            "title": "Terms Version"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          },
+          "outstanding_cents": {
+            "type": "integer",
+            "title": "Outstanding Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "issuer_id",
+          "receiver_id",
+          "issuer_name",
+          "receiver_name",
+          "cents_per_point",
+          "exposure_limit_cents",
+          "terms_version",
+          "version",
+          "status",
+          "outstanding_cents"
+        ],
+        "title": "AgreementListItem"
+      },
+      "AgreementOutput": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "issuer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Issuer Id"
+          },
+          "receiver_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Receiver Id"
+          },
+          "issuer_name": {
+            "type": "string",
+            "title": "Issuer Name"
+          },
+          "receiver_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Receiver Name"
+          },
+          "cents_per_point": {
+            "type": "integer",
+            "title": "Cents Per Point"
+          },
+          "exposure_limit_cents": {
+            "type": "integer",
+            "title": "Exposure Limit Cents"
+          },
+          "terms_version": {
+            "type": "string",
+            "title": "Terms Version"
+          },
+          "version": {
+            "type": "integer",
+            "title": "Version"
+          },
+          "status": {
+            "type": "string",
+            "title": "Status"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "issuer_id",
+          "receiver_id",
+          "issuer_name",
+          "receiver_name",
+          "cents_per_point",
+          "exposure_limit_cents",
+          "terms_version",
+          "version",
+          "status"
+        ],
+        "title": "AgreementOutput"
+      },
+      "CardColor": {
+        "type": "string",
+        "enum": [
+          "magenta",
+          "cyan",
+          "lime",
+          "orange",
+          "violet",
+          "graphite"
+        ],
+        "title": "CardColor"
+      },
+      "CardFinish": {
+        "type": "string",
+        "enum": [
+          "holo",
+          "grid",
+          "waves",
+          "plain"
+        ],
+        "title": "CardFinish"
+      },
+      "CardIcon": {
+        "type": "string",
+        "enum": [
+          "rubro",
+          "logo",
+          "cup",
+          "scissors",
+          "fork",
+          "comb",
+          "heart",
+          "ball",
+          "bag",
+          "star",
+          "paw",
+          "tooth",
+          "flower",
+          "pizza",
+          "burger",
+          "bread",
+          "icecream",
+          "beer",
+          "car",
+          "wrench",
+          "book",
+          "dumbbell",
+          "crown",
+          "bolt",
+          "gem",
+          "music",
+          "camera"
+        ],
+        "title": "CardIcon"
+      },
       "CardOutput": {
         "properties": {
           "account_id": {
@@ -463,6 +1193,21 @@
             },
             "type": "array",
             "title": "Rewards"
+          },
+          "design": {
+            "$ref": "#/components/schemas/DesignOutput"
+          },
+          "logo_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Id"
           }
         },
         "type": "object",
@@ -472,7 +1217,9 @@
           "program_name",
           "kind",
           "balance",
-          "rewards"
+          "rewards",
+          "design",
+          "logo_id"
         ],
         "title": "CardOutput"
       },
@@ -505,6 +1252,17 @@
         ],
         "title": "CardRewardOutput"
       },
+      "CardShape": {
+        "type": "string",
+        "enum": [
+          "chip",
+          "ticket",
+          "capsule",
+          "leaf",
+          "postal"
+        ],
+        "title": "CardShape"
+      },
       "CashbackRuleInput": {
         "properties": {
           "min_amount_cents": {
@@ -520,6 +1278,19 @@
             "minimum": 1.0,
             "title": "Max Earnings Per Day",
             "default": 1
+          },
+          "expires_after_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1825.0,
+                "minimum": 30.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires After Days"
           },
           "kind": {
             "type": "string",
@@ -572,18 +1343,64 @@
         ],
         "title": "DebtOutput"
       },
-      "EventResult": {
+      "DesignInput": {
         "properties": {
-          "outcome": {
+          "shape": {
+            "$ref": "#/components/schemas/CardShape"
+          },
+          "color": {
+            "$ref": "#/components/schemas/CardColor"
+          },
+          "finish": {
+            "$ref": "#/components/schemas/CardFinish"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/CardIcon",
+            "default": "rubro"
+          },
+          "phrase": {
             "type": "string",
-            "title": "Outcome"
+            "maxLength": 40,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Phrase",
+            "default": ""
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "shape",
+          "color",
+          "finish"
+        ],
+        "title": "DesignInput"
+      },
+      "DesignOutput": {
+        "properties": {
+          "shape": {
+            "$ref": "#/components/schemas/CardShape",
+            "default": "chip"
+          },
+          "color": {
+            "$ref": "#/components/schemas/CardColor",
+            "default": "magenta"
+          },
+          "finish": {
+            "$ref": "#/components/schemas/CardFinish",
+            "default": "holo"
+          },
+          "icon": {
+            "$ref": "#/components/schemas/CardIcon",
+            "default": "rubro"
+          },
+          "phrase": {
+            "type": "string",
+            "title": "Phrase",
+            "default": ""
           }
         },
         "type": "object",
-        "required": [
-          "outcome"
-        ],
-        "title": "EventResult"
+        "title": "DesignOutput"
       },
       "HTTPValidationError": {
         "properties": {
@@ -597,6 +1414,44 @@
         },
         "type": "object",
         "title": "HTTPValidationError"
+      },
+      "LogoInput": {
+        "properties": {
+          "image": {
+            "type": "string",
+            "maxLength": 64000,
+            "format": "base64",
+            "contentMediaType": "application/octet-stream",
+            "title": "Image"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "image"
+        ],
+        "title": "LogoInput"
+      },
+      "LogoOutput": {
+        "properties": {
+          "logo_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Logo Id"
+          }
+        },
+        "type": "object",
+        "required": [
+          "logo_id"
+        ],
+        "title": "LogoOutput"
       },
       "ManualStampInput": {
         "properties": {
@@ -623,6 +1478,7 @@
             "type": "string",
             "maxLength": 200,
             "minLength": 3,
+            "pattern": "^[^\\x00-\\x08\\x0b\\x0c\\x0e-\\x1f\\x7f]*$",
             "title": "Reason"
           }
         },
@@ -633,6 +1489,109 @@
           "reason"
         ],
         "title": "ManualStampInput"
+      },
+      "NetworkOption": {
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Agreement Id"
+          },
+          "issuer_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Issuer Id"
+          },
+          "receiver_name": {
+            "type": "string",
+            "title": "Receiver Name"
+          },
+          "cents_per_point": {
+            "type": "integer",
+            "title": "Cents Per Point"
+          }
+        },
+        "type": "object",
+        "required": [
+          "agreement_id",
+          "issuer_id",
+          "receiver_name",
+          "cents_per_point"
+        ],
+        "title": "NetworkOption"
+      },
+      "NetworkRedeemInput": {
+        "properties": {
+          "network_token": {
+            "type": "string",
+            "maxLength": 2048,
+            "minLength": 20,
+            "title": "Network Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "network_token"
+        ],
+        "title": "NetworkRedeemInput"
+      },
+      "NetworkRedemptionOutput": {
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Id"
+          },
+          "points": {
+            "type": "integer",
+            "title": "Points"
+          },
+          "value_cents": {
+            "type": "integer",
+            "title": "Value Cents"
+          },
+          "issuer_name": {
+            "type": "string",
+            "title": "Issuer Name"
+          }
+        },
+        "type": "object",
+        "required": [
+          "id",
+          "points",
+          "value_cents",
+          "issuer_name"
+        ],
+        "title": "NetworkRedemptionOutput"
+      },
+      "NetworkTokenInput": {
+        "properties": {
+          "agreement_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Agreement Id"
+          },
+          "account_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Account Id"
+          },
+          "points": {
+            "type": "integer",
+            "maximum": 1000000.0,
+            "minimum": 1.0,
+            "title": "Points"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "agreement_id",
+          "account_id",
+          "points"
+        ],
+        "title": "NetworkTokenInput"
       },
       "PointsRuleInput": {
         "properties": {
@@ -649,6 +1608,19 @@
             "minimum": 1.0,
             "title": "Max Earnings Per Day",
             "default": 1
+          },
+          "expires_after_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1825.0,
+                "minimum": 30.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires After Days"
           },
           "kind": {
             "type": "string",
@@ -676,6 +1648,7 @@
             "type": "string",
             "maxLength": 80,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "title": "Name"
           },
           "rule": {
@@ -703,6 +1676,16 @@
           "status": {
             "$ref": "#/components/schemas/ProgramStatus",
             "default": "ACTIVE"
+          },
+          "design": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesignInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "additionalProperties": false,
@@ -747,6 +1730,16 @@
           "version": {
             "type": "integer",
             "title": "Version"
+          },
+          "design": {
+            "$ref": "#/components/schemas/DesignOutput",
+            "default": {
+              "shape": "chip",
+              "color": "magenta",
+              "finish": "holo",
+              "icon": "rubro",
+              "phrase": ""
+            }
           }
         },
         "type": "object",
@@ -774,6 +1767,7 @@
             "type": "string",
             "maxLength": 80,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "title": "Name"
           },
           "rule": {
@@ -802,6 +1796,16 @@
             "$ref": "#/components/schemas/ProgramStatus",
             "default": "ACTIVE"
           },
+          "design": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DesignInput"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "version": {
             "type": "integer",
             "minimum": 1.0,
@@ -816,6 +1820,49 @@
           "version"
         ],
         "title": "ProgramUpdate"
+      },
+      "ProposalInput": {
+        "properties": {
+          "receiver_id": {
+            "type": "string",
+            "format": "uuid",
+            "title": "Receiver Id"
+          },
+          "issuer_name": {
+            "type": "string",
+            "maxLength": 80,
+            "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
+            "title": "Issuer Name"
+          },
+          "cents_per_point": {
+            "type": "integer",
+            "maximum": 100000.0,
+            "minimum": 1.0,
+            "title": "Cents Per Point"
+          },
+          "exposure_limit_cents": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "minimum": 100.0,
+            "title": "Exposure Limit Cents"
+          },
+          "terms_version": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9._-]{1,40}$",
+            "title": "Terms Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "receiver_id",
+          "issuer_name",
+          "cents_per_point",
+          "exposure_limit_cents",
+          "terms_version"
+        ],
+        "title": "ProposalInput"
       },
       "PushEnvelope": {
         "properties": {
@@ -909,6 +1956,7 @@
             "type": "string",
             "maxLength": 80,
             "minLength": 1,
+            "pattern": "^[^\\x00-\\x1f\\x7f]*$",
             "title": "Name"
           },
           "cost": {
@@ -956,6 +2004,35 @@
         ],
         "title": "RewardOutput"
       },
+      "SettleInput": {
+        "properties": {
+          "amount_cents": {
+            "type": "integer",
+            "maximum": 100000000.0,
+            "exclusiveMinimum": 0.0,
+            "title": "Amount Cents"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "amount_cents"
+        ],
+        "title": "SettleInput"
+      },
+      "SettlementOutput": {
+        "properties": {
+          "outstanding_cents": {
+            "type": "integer",
+            "title": "Outstanding Cents"
+          }
+        },
+        "type": "object",
+        "required": [
+          "outstanding_cents"
+        ],
+        "title": "SettlementOutput"
+      },
       "StampOutput": {
         "properties": {
           "account_id": {
@@ -995,6 +2072,19 @@
             "minimum": 1.0,
             "title": "Max Earnings Per Day",
             "default": 1
+          },
+          "expires_after_days": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "maximum": 1825.0,
+                "minimum": 30.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires After Days"
           },
           "kind": {
             "type": "string",

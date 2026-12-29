@@ -1,6 +1,7 @@
 import base64
 import hashlib
 import hmac
+import json
 import secrets
 from collections.abc import Mapping
 from uuid import UUID
@@ -38,6 +39,10 @@ class FieldCipher:
         version, nonce = sealed[0], sealed[1 : 1 + NONCE_BYTES]
         context = self._context(table, column, row_id, version)
         return self._keys[version].decrypt(nonce, sealed[1 + NONCE_BYTES :], context).decode()
+
+
+def load_cipher(raw: str) -> FieldCipher:
+    return FieldCipher({int(version): decode_key(key) for version, key in json.loads(raw).items()})
 
 
 class BlindIndex:

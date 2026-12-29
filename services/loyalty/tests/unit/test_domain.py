@@ -1,4 +1,4 @@
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import uuid7
 
 import pytest
@@ -9,6 +9,7 @@ from loyalty.domain.entities.program import Reward, newly_unlocked
 from loyalty.domain.errors import AmountRequired, InsufficientBalance
 from loyalty.domain.policies.day import start_of_lima_day
 from loyalty.domain.policies.earning import CashbackRule, PointsRule, StampsRule
+from loyalty.domain.policies.expiry import Entry, expirable
 
 
 def account(balance: int = 0) -> Account:
@@ -76,3 +77,39 @@ def test_day_starts_at_midnight_in_lima() -> None:
     assert start_of_lima_day(datetime(2027, 1, 15, 5, 0, tzinfo=UTC)) == datetime(
         2027, 1, 15, 5, tzinfo=UTC
     )
+
+
+START = datetime(2027, 1, 1, tzinfo=UTC)
+
+
+def history(*steps: tuple[str, int]) -> list[Entry]:
+    return [
+        Entry(kind, delta, uuid7(), START + timedelta(days=index))
+        for index, (kind, delta) in enumerate(steps)
+    ]
+
+
+def test_expiry_consumes_oldest_first() -> None:
+    entries = history(("EARN", 5), ("EARN", 3), ("REDEEM", -4))
+    assert expirable(entries, START + timedelta(hours=1)) == 1
+    assert expirable(entries, START + timedelta(days=9)) == 4
+
+
+def test_reversal_offsets_its_own_earning() -> None:
+    old, new = history(("EARN", 5), ("EARN", 3))
+    reverse = Entry("REVERSE", -3, new.source_id, START + timedelta(days=3))
+    assert expirable([old, new, reverse], START + timedelta(hours=1)) == 5
+
+
+@given(operations, st.integers(0, 70))
+def test_expiry_never_exceeds_balance(steps: list[tuple[str, int]], days: int) -> None:
+    balance, entries = 0, []
+    for index, (kind, amount) in enumerate(steps):
+        delta = amount if kind == "earn" else -min(amount, balance)
+        if delta:
+            balance += delta
+            label = "EARN" if delta > 0 else "REDEEM"
+            entries.append(Entry(label, delta, uuid7(), START + timedelta(days=index)))
+    units = expirable(entries, START + timedelta(days=days))
+    assert 0 <= units <= balance
+    assert expirable(entries, START + timedelta(days=100)) == balance

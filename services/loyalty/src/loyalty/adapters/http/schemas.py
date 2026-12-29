@@ -2,59 +2,43 @@ from datetime import datetime
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+from pydantic import Base64Bytes, BaseModel, Field, StringConstraints
+from service_kit.schemas import LINE, MAX_CENTS, PARAGRAPH, Input, Name, Output, Token
 
 from loyalty.application.commands.programs import ProgramData
+from loyalty.domain.entities.design import CardColor, CardDesign, CardFinish, CardIcon, CardShape
 from loyalty.domain.entities.program import Program, ProgramStatus
-from loyalty.domain.policies.earning import (
-    CashbackRule,
-    EarningRule,
-    PointsRule,
-    ProgramKind,
-    StampsRule,
-)
+from loyalty.domain.policies.earning import RULES, EarningRule, ProgramKind
 
-Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=80)]
-Reason = Annotated[str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200)]
-Token = Annotated[str, StringConstraints(min_length=20, max_length=2048)]
-MAX_CENTS = 100_000_000
-
-
-class Input(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-
-class Output(BaseModel):
-    model_config = ConfigDict(from_attributes=True)
+Reason = Annotated[
+    str, StringConstraints(strip_whitespace=True, min_length=3, max_length=200, pattern=PARAGRAPH)
+]
+Phrase = Annotated[str, StringConstraints(strip_whitespace=True, max_length=40, pattern=LINE)]
 
 
 class BaseRuleInput(Input):
     min_amount_cents: int = Field(default=0, ge=0, le=MAX_CENTS)
     max_earnings_per_day: int = Field(default=1, ge=1, le=50)
+    expires_after_days: int | None = Field(default=None, ge=30, le=1825)
+
+    def to_domain(self) -> EarningRule:
+        data = self.model_dump()
+        return RULES[ProgramKind(data.pop("kind"))](**data)
 
 
 class StampsRuleInput(BaseRuleInput):
     kind: Literal["STAMPS"]
     stamps_per_payment: int = Field(default=1, ge=1, le=10)
 
-    def to_domain(self) -> EarningRule:
-        return StampsRule(**self.model_dump(exclude={"kind"}))
-
 
 class PointsRuleInput(BaseRuleInput):
     kind: Literal["POINTS"]
     cents_per_point: int = Field(ge=1, le=MAX_CENTS)
 
-    def to_domain(self) -> EarningRule:
-        return PointsRule(**self.model_dump(exclude={"kind"}))
-
 
 class CashbackRuleInput(BaseRuleInput):
     kind: Literal["CASHBACK"]
     basis_points: int = Field(ge=1, le=5_000)
-
-    def to_domain(self) -> EarningRule:
-        return CashbackRule(**self.model_dump(exclude={"kind"}))
 
 
 RuleInput = Annotated[
@@ -62,13 +46,42 @@ RuleInput = Annotated[
 ]
 
 
+class DesignInput(Input):
+    shape: CardShape
+    color: CardColor
+    finish: CardFinish
+    icon: CardIcon = CardIcon.RUBRO
+    phrase: Phrase = ""
+
+    def to_domain(self) -> CardDesign:
+        return CardDesign(self.shape, self.color, self.finish, self.icon, self.phrase)
+
+
+class DesignOutput(Output):
+    shape: CardShape = CardShape.CHIP
+    color: CardColor = CardColor.MAGENTA
+    finish: CardFinish = CardFinish.HOLO
+    icon: CardIcon = CardIcon.RUBRO
+    phrase: str = ""
+
+
+class LogoInput(Input):
+    image: Base64Bytes = Field(max_length=64_000)
+
+
+class LogoOutput(BaseModel):
+    logo_id: UUID | None
+
+
 class ProgramInput(Input):
     name: Name
     rule: RuleInput
     status: ProgramStatus = ProgramStatus.ACTIVE
+    design: DesignInput | None = None
 
     def to_data(self) -> ProgramData:
-        return ProgramData(self.name, self.rule.to_domain(), self.status)
+        design = self.design.to_domain() if self.design else None
+        return ProgramData(self.name, self.rule.to_domain(), self.status, design)
 
 
 class ProgramUpdate(ProgramInput):
@@ -101,6 +114,7 @@ class ProgramOutput(BaseModel):
     rule: dict[str, Any]
     status: ProgramStatus
     version: int
+    design: DesignOutput = DesignOutput()
 
     @classmethod
     def of(cls, program: Program, rule: dict[str, Any]) -> ProgramOutput:
@@ -111,6 +125,7 @@ class ProgramOutput(BaseModel):
             rule=rule,
             status=program.status,
             version=program.version,
+            design=DesignOutput.model_validate(program.design),
         )
 
 
@@ -153,6 +168,8 @@ class CardOutput(Output):
     kind: ProgramKind
     balance: int
     rewards: list[CardRewardOutput]
+    design: DesignOutput
+    logo_id: UUID | None
 
 
 class DebtOutput(Output):
@@ -160,15 +177,3 @@ class DebtOutput(Output):
     account_id: UUID
     amount: int
     created_at: datetime
-
-
-class PushMessage(BaseModel):
-    data: str = Field(max_length=60_000)
-
-
-class PushEnvelope(BaseModel):
-    message: PushMessage
-
-
-class EventResult(BaseModel):
-    outcome: str

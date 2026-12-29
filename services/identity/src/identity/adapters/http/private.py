@@ -3,23 +3,22 @@ from collections.abc import Awaitable, Callable
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends
 from pydantic import BaseModel
 from service_kit.auth import Actor
+from service_kit.idempotency import run_once
+from service_kit.platform import IdempotencyKey
 
 from identity.adapters.http import schemas as s
 from identity.adapters.http.security import Services, guard, services
-from identity.application.commands import customers, management
+from identity.application.commands import customers, management, staff_auth
 from identity.application.errors import NotAllowed, NotFound
 from identity.application.ports.store import Store
-from identity.application.queries.profile import customer_profile
+from identity.application.queries.profile import business_branches, customer_profile, whatsapp_link
 from identity.domain.policies.roles import can_manage
 
 router = APIRouter(prefix="/v1")
 Deps = Annotated[Services, Depends(services)]
-IdempotencyKey = Annotated[
-    str, Header(alias="Idempotency-Key", min_length=8, max_length=128, pattern="^[A-Za-z0-9_-]+$")
-]
 Own = Annotated[Actor, Depends(guard("profile:own", 30))]
 
 
@@ -34,13 +33,8 @@ async def once[T: BaseModel](
 ) -> T:
     content = json.dumps(body.model_dump(mode="json"), sort_keys=True)
     digest = deps.tools.index.digest("idempotency", content).hex()
-    async with deps.scopes.tenant(actor.tenant) as store:
-        stored = await store.replay(actor.tenant, actor.id, route, key, digest)
-        if stored is not None:
-            return output.model_validate(stored)
-        result = output.model_validate(await operation(store))
-        await store.remember(actor.tenant, actor.id, route, key, result.model_dump(mode="json"))
-        return result
+    scope = deps.scopes.tenant(actor.tenant)
+    return await run_once(scope, actor.tenant, actor.id, route, key, digest, output, operation)
 
 
 @router.get("/business")
@@ -185,12 +179,51 @@ async def join_business(body: s.JoinInput, deps: Deps, actor: Own) -> s.JoinOutp
 
 
 @router.put("/me/consents/marketing", status_code=204)
-async def set_marketing(body: s.MarketingInput, deps: Deps, actor: Own) -> None:
-    await customers.set_marketing_consent(
-        deps.scopes, actor.id, body.tenant_id, body.granted, body.policy_version
+async def set_marketing(body: s.ConsentInput, deps: Deps, actor: Own) -> None:
+    await customers.set_consent(
+        deps.scopes, actor.id, body.tenant_id, "MARKETING", body.granted, body.policy_version
+    )
+
+
+@router.put("/me/consents/location", status_code=204)
+async def set_location(body: s.ConsentInput, deps: Deps, actor: Own) -> None:
+    await customers.set_consent(
+        deps.scopes, actor.id, body.tenant_id, "LOCATION", body.granted, body.policy_version
     )
 
 
 @router.post("/me/erase", status_code=204)
 async def erase(body: s.EraseInput, deps: Deps, actor: Own) -> None:
     await customers.erase_customer(deps.scopes, deps.tools, actor.id, body.challenge_id, body.code)
+
+
+@router.get("/me/businesses/{tenant_id}/branches")
+async def my_business_branches(
+    tenant_id: UUID, deps: Deps, actor: Own
+) -> list[s.BranchAccessOutput]:
+    found = await business_branches(deps.scopes, deps.tools, actor.id, tenant_id)
+    return [
+        s.BranchAccessOutput(id=item.id, name=item.name, branch_token=token)
+        for item, token in found
+    ]
+
+
+@router.post("/recovery-codes")
+async def recovery_codes(
+    deps: Deps, actor: Annotated[Actor, Depends(guard("business:read", 5))]
+) -> s.RecoveryCodesOutput:
+    codes = await staff_auth.create_recovery_codes(deps.scopes, deps.tools, actor.tenant, actor.id)
+    return s.RecoveryCodesOutput(codes=codes)
+
+
+@router.post("/customers/{customer_id}/whatsapp-link")
+async def customer_whatsapp(
+    customer_id: UUID,
+    body: s.WhatsappInput,
+    deps: Deps,
+    actor: Annotated[Actor, Depends(guard("staff:write", 30))],
+) -> s.LinkOutput:
+    url = await whatsapp_link(
+        deps.scopes, deps.tools, actor.tenant, actor.id, customer_id, body.message
+    )
+    return s.LinkOutput(url=url)

@@ -20,7 +20,21 @@ class RedemptionToken:
     expires_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class NetworkToken:
+    jti: UUID
+    customer_id: UUID
+    agreement_id: UUID
+    account_id: UUID
+    points: int
+    expires_at: datetime
+
+
 class QrTokens(Protocol):
+    def issue_network(
+        self, customer_id: UUID, agreement_id: UUID, account_id: UUID, points: int
+    ) -> tuple[str, datetime]: ...
+    def read_network(self, token: str) -> NetworkToken: ...
     def issue_card(self, customer_id: UUID) -> tuple[str, datetime]: ...
     def issue_redemption(
         self, customer_id: UUID, tenant_id: UUID, reward_id: UUID

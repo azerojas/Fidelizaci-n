@@ -1,0 +1,36 @@
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
+from typing import Protocol
+from uuid import UUID
+
+from loyalty.application.ports.replays import Replays
+from loyalty.domain.entities.account import Account
+from loyalty.domain.policies.network import Agreement
+
+
+class NetworkStore(Replays, Protocol):
+    async def act_for_issuer(self, issuer_id: UUID) -> None: ...
+    async def agreements(self) -> list[tuple[Agreement, int]]: ...
+    async def lock_agreement(self, agreement_id: UUID) -> Agreement | None: ...
+    async def add_agreement(self, agreement: Agreement) -> bool: ...
+    async def set_agreement(self, agreement: Agreement) -> None: ...
+    async def outstanding(self, agreement_id: UUID, receiver_id: UUID) -> int: ...
+    async def add_transfer(
+        self, transfer_id: UUID, agreement: Agreement, amounts: dict[UUID, int], kind: str
+    ) -> None: ...
+    async def lock_account(self, issuer_id: UUID, account_id: UUID) -> Account | None: ...
+    async def spend(self, account: Account, points: int, redemption_id: UUID) -> None: ...
+    async def add_redemption(
+        self,
+        redemption_id: UUID,
+        agreement: Agreement,
+        account_id: UUID,
+        points: int,
+        value: int,
+        cashier_id: UUID,
+        branch_id: UUID,
+    ) -> None: ...
+    async def audit(self, actor_id: UUID, action: str, object_id: UUID) -> None: ...
+
+
+NetworkFactory = Callable[[UUID], AbstractAsyncContextManager[NetworkStore]]

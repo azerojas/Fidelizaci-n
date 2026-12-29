@@ -28,6 +28,7 @@ class AccessTokens(Protocol):
         branch_id: UUID | None,
         linked_customer_id: UUID | None,
     ) -> tuple[str, datetime]: ...
+    def issue_branch(self, tenant_id: UUID, branch_id: UUID) -> str: ...
 
 
 class MessageSender(Protocol):
@@ -47,3 +48,4 @@ class Tools:
     access: AccessTokens
     sender: MessageSender
     human: HumanCheck
+    skip_codes: bool = False

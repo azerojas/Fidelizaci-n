@@ -4,7 +4,8 @@ from uuid import uuid7
 import asyncpg
 import pytest
 from fastapi import FastAPI
-from loyalty_testing import ACCESS_PRIVATE, access_token, pem_pair
+from loyalty_testing import ACCESS_PRIVATE, access_token
+from platform_testing import pem_pair
 
 TENANT_TABLES = """
 SELECT c.relname, c.relrowsecurity AND c.relforcerowsecurity AS protected
@@ -15,7 +16,11 @@ WHERE c.relkind = 'r' AND c.relnamespace = 'public'::regnamespace AND a.attname 
 
 async def test_every_route_rejects_anonymous(app: FastAPI, client: Any) -> None:
     checked = 0
+    public = []
     for path, operations in app.openapi()["paths"].items():
+        if path.startswith("/v1/public/"):
+            public.append((path, list(operations)))
+            continue
         for method in operations:
             url = path.replace("{program_id}", str(uuid7()))
             response = await client.request(method, url)
@@ -23,6 +28,7 @@ async def test_every_route_rejects_anonymous(app: FastAPI, client: Any) -> None:
             assert response.headers["content-type"] == "application/problem+json"
             checked += 1
     assert checked >= 11
+    assert public == [("/v1/public/logos/{logo_id}", ["get"])]
 
 
 @pytest.mark.parametrize(
@@ -187,3 +193,13 @@ async def test_app_role_cannot_rewrite_history(database: Any, statement: str) ->
             await connection.execute(statement)
     finally:
         await connection.close()
+
+
+async def test_texts_with_control_characters_are_rejected(shop: Any) -> None:
+    program = {"name": "Café\x00", "rule": {"kind": "STAMPS"}, "status": "PAUSED"}
+    response = await shop.client.post("/v1/programs", headers=shop.headers("admin"), json=program)
+    assert response.status_code == 422
+    stamp = {"card_token": await shop.card(uuid7()), "reason": "Pago\x00 en efectivo"}
+    headers = shop.headers("cashier")
+    response = await shop.client.post("/v1/stamps/manual", headers=headers, json=stamp)
+    assert response.status_code == 422
